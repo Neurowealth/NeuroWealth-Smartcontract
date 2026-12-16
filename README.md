@@ -84,6 +84,11 @@ Price Feeds: Stellar anchor price feeds
 NeuroWealth-Smartcontract/
 ├── package.json                    # npm workspace and aggregate package tests
 ├── agent/                          # AI agent backend (implemented; see agent/README.md)
+├── frontend/                       # Next.js web app (portfolio dashboard; see frontend/README.md)
+├── whatsapp/                       # WhatsApp bot service (see whatsapp/README.md)
+├── db/                             # Database client and types (see db/README.md)
+├── supabase/
+│   └── migrations/                 # Supabase PostgreSQL schema migrations
 ├── neurowealth-vault/              # Soroban smart contracts workspace
 │   ├── Cargo.toml
 │   ├── Cargo.lock
