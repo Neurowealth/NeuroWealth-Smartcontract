@@ -339,6 +339,79 @@ describe('ActionModal', () => {
     expect(screen.getByRole('button', { name: /confirm deposit/i })).toBeInTheDocument();
   });
 
+  it('rolls back the optimistic balance on "Check status later" and ignores a late success', async () => {
+    const confirmation = deferred<{ status: string }>();
+    pollTransactionMock.mockReturnValue(confirmation.promise);
+    const onOptimisticBalanceChange = vi.fn();
+    const onTransactionConfirmed = vi.fn();
+
+    renderModal('deposit', { onOptimisticBalanceChange, onTransactionConfirmed });
+    submit('25');
+
+    await waitFor(() => expect(pollTransactionMock).toHaveBeenCalledOnce());
+    expect(onOptimisticBalanceChange.mock.calls).toEqual([[25]]);
+
+    fireEvent.click(screen.getByRole('button', { name: /check status later/i }));
+
+    expect(onOptimisticBalanceChange.mock.calls).toEqual([[25], [-25]]);
+    expect(screen.queryByRole('button', { name: /confirming transaction/i })).not.toBeInTheDocument();
+
+    confirmation.resolve({ status: 'SUCCESS' });
+    await waitFor(() => expect(screen.queryByText(/deposit successful/i)).not.toBeInTheDocument());
+
+    expect(onTransactionConfirmed).not.toHaveBeenCalled();
+    expect(onOptimisticBalanceChange.mock.calls).toEqual([[25], [-25]]);
+    expect(screen.getByRole('button', { name: /confirm deposit/i })).toBeInTheDocument();
+  });
+
+  it('does not roll back twice or show an error when a dismissed transaction later fails', async () => {
+    const confirmation = deferred<{ status: string }>();
+    pollTransactionMock.mockReturnValue(confirmation.promise);
+    const onOptimisticBalanceChange = vi.fn();
+    const onTransactionConfirmed = vi.fn();
+
+    renderModal('withdraw', { onOptimisticBalanceChange, onTransactionConfirmed });
+    submit('40', /confirm withdrawal/i);
+
+    await waitFor(() => expect(pollTransactionMock).toHaveBeenCalledOnce());
+    expect(onOptimisticBalanceChange.mock.calls).toEqual([[-40]]);
+
+    fireEvent.click(screen.getByRole('button', { name: /check status later/i }));
+    expect(onOptimisticBalanceChange.mock.calls).toEqual([[-40], [40]]);
+
+    confirmation.resolve({ status: 'FAILED' });
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+
+    expect(onOptimisticBalanceChange.mock.calls).toEqual([[-40], [40]]);
+    expect(onTransactionConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('does not let a dismissed transaction clobber a newer submission', async () => {
+    const firstConfirmation = deferred<{ status: string }>();
+    sendTransactionMock
+      .mockResolvedValueOnce({ status: 'PENDING', hash: 'tx-hash-first' })
+      .mockResolvedValueOnce({ status: 'PENDING', hash: 'tx-hash-second' });
+    pollTransactionMock
+      .mockReturnValueOnce(firstConfirmation.promise)
+      .mockResolvedValueOnce({ status: 'SUCCESS' });
+    const onOptimisticBalanceChange = vi.fn();
+    const onTransactionConfirmed = vi.fn();
+
+    renderModal('deposit', { onOptimisticBalanceChange, onTransactionConfirmed });
+    submit('25');
+    await waitFor(() => expect(pollTransactionMock).toHaveBeenCalledOnce());
+
+    fireEvent.click(screen.getByRole('button', { name: /check status later/i }));
+    submit('10');
+    expect(await screen.findByText(/deposit successful/i, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(onTransactionConfirmed).toHaveBeenCalledOnce();
+    expect(onOptimisticBalanceChange.mock.calls).toEqual([[25], [-25], [10]]);
+
+    firstConfirmation.resolve({ status: 'SUCCESS' });
+    await waitFor(() => expect(onTransactionConfirmed).toHaveBeenCalledOnce());
+    expect(onOptimisticBalanceChange.mock.calls).toEqual([[25], [-25], [10]]);
+  });
+
   it('does not show a transaction hash when the network rejects the submission outright', async () => {
     sendTransactionMock.mockResolvedValue({ status: 'ERROR' });
 
