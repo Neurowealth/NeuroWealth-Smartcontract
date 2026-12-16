@@ -176,20 +176,63 @@ else
   }
 fi
 
+# Record an infrastructure (non-contract) failure so CI can tell it apart from a
+# contract regression, then abort. See issue #1205.
+infra_fail() {
+  local step="$1" detail="$2"
+  record_fail "$step" "$detail"
+  save_artifact "infra_failure.txt" "$step: $detail"
+  log "ERROR: infrastructure failure during '$step' — this is NOT a contract regression."
+  exit 1
+}
+
+# Register the 'testnet' network explicitly so identity commands do not depend
+# on the CLI version shipping it as a built-in default. Safe to re-run.
+configure_network() {
+  local output
+  if output=$(stellar network add testnet \
+      --rpc-url "$SOROBAN_RPC_URL" \
+      --network-passphrase "$SOROBAN_NETWORK_PASSPHRASE" 2>&1); then
+    log "Network 'testnet' configured (RPC: $SOROBAN_RPC_URL)"
+  else
+    log "Network 'testnet' not re-added (may already exist): $output"
+  fi
+}
+
 # Fund an identity via Friendbot, retrying on transient failures. A single flaky
 # Friendbot call must not leave an unfunded identity that fails later steps.
 fund_identity() {
-  local name="$1" attempt
+  local name="$1" attempt output
   for attempt in 1 2 3 4; do
-    if stellar keys fund "$name" --network testnet >/dev/null 2>&1; then
+    if output=$(stellar keys fund "$name" --network testnet 2>&1); then
       log "Identity '$name' funded (attempt $attempt)"
       return 0
     fi
-    log "Funding '$name' failed (attempt $attempt/4); retrying in $((attempt * 5))s..."
+    log "Funding '$name' failed (attempt $attempt/4): $output"
+    log "Retrying in $((attempt * 5))s..."
     sleep $((attempt * 5))
   done
   log "WARNING: could not fund '$name' via Friendbot after 4 attempts"
   return 1
+}
+
+# Make sure a local identity exists and is funded. Fails loudly (instead of the
+# previous silent `set -e` exit) when the identity cannot be created or funded.
+ensure_identity() {
+  local name="$1" output
+  if stellar keys address "$name" >/dev/null 2>&1; then
+    log "Identity '$name' already exists, reusing it"
+  else
+    log "Generating fresh testnet identity '$name'..."
+    if ! output=$(stellar keys generate "$name" --network testnet 2>&1); then
+      infra_fail "identity_setup_$name" "could not generate identity: $output"
+    fi
+  fi
+  if ! stellar keys address "$name" >/dev/null 2>&1; then
+    infra_fail "identity_setup_$name" "identity not found after generation"
+  fi
+  fund_identity "$name" || \
+    infra_fail "identity_funding_$name" "Friendbot funding failed after 4 attempts"
 }
 
 # ---------------------------------------------------------------------------
@@ -198,30 +241,26 @@ fund_identity() {
 
 log_section "IDENTITY SETUP"
 
+configure_network
+
 # Generate or use provided identities
 if [[ -n "${SOROBAN_SECRET_KEY:-}" ]]; then
   log "Using provided SOROBAN_SECRET_KEY for 'e2e-deployer'"
   stellar keys add e2e-deployer --secret-key "$SOROBAN_SECRET_KEY" \
     --network testnet 2>/dev/null || true
+  stellar keys address e2e-deployer >/dev/null 2>&1 || \
+    infra_fail "identity_setup_e2e-deployer" "could not import SOROBAN_SECRET_KEY"
 else
-  log "Generating fresh testnet identity 'e2e-deployer'..."
-  stellar keys generate e2e-deployer --network testnet --fund 2>/dev/null || {
-    log "Identity may already exist, continuing..."
-  }
-  fund_identity e2e-deployer || true
+  ensure_identity e2e-deployer
 fi
 
-DEPLOYER_ADDR=$(stellar keys address e2e-deployer 2>/dev/null)
+DEPLOYER_ADDR=$(stellar keys address e2e-deployer)
 log "Deployer address: $DEPLOYER_ADDR"
 save_artifact "deployer_address.txt" "$DEPLOYER_ADDR"
 
 # Generate a separate user identity for deposit/withdraw tests
-log "Generating testnet identity 'e2e-user'..."
-stellar keys generate e2e-user --network testnet --fund 2>/dev/null || {
-  log "User identity may already exist, continuing..."
-}
-fund_identity e2e-user || true
-USER_ADDR=$(stellar keys address e2e-user 2>/dev/null)
+ensure_identity e2e-user
+USER_ADDR=$(stellar keys address e2e-user)
 log "User address: $USER_ADDR"
 save_artifact "user_address.txt" "$USER_ADDR"
 
