@@ -1,0 +1,92 @@
+# Automated dependency updates (#1222).
+# Minor/patch bumps are grouped per ecosystem to keep PR volume low; major
+# bumps arrive as individual PRs so breaking changes are reviewed one at a time.
+# Security updates are opened by Dependabot independently of this schedule.
+# Labels are left to Dependabot defaults ("dependencies" + ecosystem).
+version: 2
+updates:
+  # npm: root workspace plus every package that keeps its own lockfile.
+  - package-ecosystem: "npm"
+    directories:
+      - "/"
+      - "/frontend"
+      - "/agent"
+      - "/whatsapp"
+      - "/packages/admin-panel"
+      - "/packages/bridge"
+      - "/packages/monitoring"
+      - "/packages/vault-client"
+      - "/packages/vault-ui"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Etc/UTC"
+    open-pull-requests-limit: 10
+    versioning-strategy: "increase-if-necessary"
+    commit-message:
+      prefix: "chore(deps)"
+      prefix-development: "chore(deps-dev)"
+      include: "scope"
+    groups:
+      npm-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Cargo: the Soroban contract workspace and the standalone share-math fuzz crate.
+  - package-ecosystem: "cargo"
+    directories:
+      - "/neurowealth-vault"
+      - "/neurowealth-vault/share-math/fuzz"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Etc/UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    groups:
+      # soroban-sdk and its companions must move together.
+      soroban:
+        patterns:
+          - "soroban-*"
+          - "stellar-*"
+      cargo-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # GitHub Actions: workflows pin actions by commit SHA; Dependabot bumps the
+  # pinned SHA to the latest release.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Etc/UTC"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  # Docker base images used by the agent and monitoring services.
+  - package-ecosystem: "docker"
+    directories:
+      - "/agent"
+      - "/packages/monitoring"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Etc/UTC"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
