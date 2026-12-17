@@ -16,6 +16,23 @@ env:
   WASM_SIZE_LIMIT_BYTES: 1500000
 
 jobs:
+  actionlint:
+    name: Workflow Lint (actionlint)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Set up Go
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: "1.23"
+
+      - name: Lint workflow files
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 .github/workflows/*.yml
+
   # Secret scan (#605, #766): fails the build if any commit in the PR (or
   # push) introduces a Stellar secret seed, .env contents, or anything else
   # the gitleaks ruleset in .gitleaks.toml matches, or if a committed env

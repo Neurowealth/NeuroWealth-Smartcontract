@@ -15,20 +15,24 @@ describe('Agent Graceful Shutdown Lifecycle (#750)', () => {
     initPool();
 
     let serverClosed = false;
+    let remainingConnectionsClosed = false;
     const fakeServer = {
-      close: (cb: (err?: Error) => void) => {
+      close: () => {
         serverClosed = true;
-        cb();
         return fakeServer as unknown as import('http').Server;
+      },
+      closeAllConnections: () => {
+        remainingConnectionsClosed = true;
       },
     } as unknown as import('http').Server;
 
-    await gracefulShutdown('SIGTERM', fakeServer, { timeoutMs: 3000, exitProcess: false });
+    await gracefulShutdown('SIGTERM', fakeServer, { timeoutMs: 100, exitProcess: false });
 
     assert.strictEqual(serverClosed, true, 'HTTP server should be closed');
+    assert.strictEqual(remainingConnectionsClosed, true, 'stalled HTTP connections should be closed at the drain deadline');
     assert.strictEqual(isPoolClosed(), true, 'DB pool should be closed');
 
     // Duplicate shutdown signal should be safely ignored
-    await gracefulShutdown('SIGINT', fakeServer, { timeoutMs: 3000, exitProcess: false });
+    await gracefulShutdown('SIGINT', fakeServer, { timeoutMs: 100, exitProcess: false });
   });
 });
