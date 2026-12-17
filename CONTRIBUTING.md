@@ -394,4 +394,4 @@ License exceptions follow the same PR-based process but additionally require leg
 
 ---
 
-By contributing, you agree that your contributions will be licensed under the project's license.
+By contributing, you agree that your contributions will be licensed under the project's [MIT License](LICENSE).

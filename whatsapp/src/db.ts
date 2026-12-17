@@ -1,7 +1,10 @@
 import { Pool, QueryResult } from 'pg';
 import dotenv from 'dotenv';
+import { createLogger } from './logger';
 
 dotenv.config();
+
+const logger = createLogger('db');
 
 let pool: Pool | undefined;
 
@@ -15,7 +18,7 @@ function getPool(): Pool {
       throw new Error('DATABASE_URL must be set; refusing to use an unsafe database default');
     }
     pool = new Pool({ connectionString });
-    pool.on('error', (err): void => { console.error('pg pool error', err); });
+    pool.on('error', (err): void => { logger.error({ err }, 'pg pool error'); });
   }
   return pool;
 }

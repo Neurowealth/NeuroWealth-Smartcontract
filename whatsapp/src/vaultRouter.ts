@@ -3,6 +3,9 @@ import { VaultClient, VaultError, VaultErrorCode } from '@neurowealth/vault-clie
 import { getWallet, getDecryptedSecretKey } from './walletService';
 import { INPUT_LIMITS, SAFE_OVERSIZE_REPLY, boundText } from './inputBounds';
 import { isValidStrategy, type Strategy } from './contractLimits';
+import { createLogger } from './logger';
+
+const logger = createLogger('vault-router');
 
 function rejectUnusableAddress(publicKey: string): string | null {
   const checked = boundText(publicKey, INPUT_LIMITS.address);
@@ -168,7 +171,7 @@ export async function getPortfolio(phoneHash: string): Promise<UserPortfolio> {
       dailyEarnings: Number(dailyEarnings.toFixed(4))
     };
   } catch (err) {
-    console.warn('Failed to fetch vault state from Soroban RPC:', err);
+    logger.warn({ err }, 'Failed to fetch vault state from Soroban RPC');
     return {
       balance: 0,
       usdEquivalent: 0,
@@ -219,7 +222,7 @@ export async function handleDeposit(
       message: `Deposited ${amount} USDC into your ${selectedStrategy} strategy.\nTransaction Hash: ${result.hash.substring(0, 10)}...\nConfirmed on Stellar.`
     };
   } catch (err) {
-    console.warn('Deposit failed:', err);
+    logger.warn({ err }, 'Deposit failed');
     return { success: false, txHash: '', message: friendlyVaultErrorMessage(err) };
   }
 }
@@ -258,7 +261,7 @@ export async function handleWithdraw(
       message: `Withdrew ${withdrawAmountText} from vault contract.\nTransaction Hash: ${result.hash.substring(0, 10)}...\nFunds sent directly to your wallet.`
     };
   } catch (err) {
-    console.warn('Withdraw failed:', err);
+    logger.warn({ err }, 'Withdraw failed');
     return { success: false, txHash: '', message: friendlyVaultErrorMessage(err) };
   }
 }
@@ -289,7 +292,7 @@ export async function handleStrategyUpdate(
       message: `Strategy updated to ${strategy.toUpperCase()}. The AI agent will rebalance your portfolio on the next scheduled run.\nTransaction Hash: ${applied.txHash.substring(0, 10)}...`
     };
   } catch (err) {
-    console.warn('Strategy update failed:', err);
+    logger.warn({ err }, 'Strategy update failed');
     return { success: false, txHash: '', message: friendlyVaultErrorMessage(err) };
   }
 }

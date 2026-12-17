@@ -1,9 +1,9 @@
-import pino from 'pino';
+import { createLogger } from './logger';
 import { query } from './db';
 import { hashPhoneNumber, encryptField, decryptField } from './cryptoUtils';
 import { boundProviderCallback } from './inputBounds';
 
-const logger = pino({ name: 'whatsapp-message-delivery' });
+const logger = createLogger('message-delivery');
 
 /**
  * Delivery states Twilio reports for an outbound WhatsApp message, in the

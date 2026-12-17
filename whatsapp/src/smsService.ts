@@ -1,7 +1,7 @@
 import twilio from "twilio";
-import pino from "pino";
+import { createLogger } from "./logger";
 
-const logger = pino({ name: "whatsapp-sms" });
+const logger = createLogger("sms");
 
 /**
  * Thin wrapper around the Twilio REST client, exposed as a mutable object so

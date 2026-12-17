@@ -19,6 +19,7 @@ import {
 } from "@/lib/freighter";
 import { getExplorerNetworkSegment } from "@/lib/stellar";
 import { getBrowserTestHarness } from "@/lib/browserTestHarness";
+import { reportErrorToObservability } from "@/lib/observability";
 import { useTranslations } from "next-intl";
 import {
   rpc,

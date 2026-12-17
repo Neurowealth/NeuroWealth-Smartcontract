@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import twilio from "twilio";
-import pino from "pino";
+import { createLogger } from "./logger";
 import { hashPhoneNumber } from "./cryptoUtils";
 import { runExclusive } from "./commandLock";
 import {
@@ -14,7 +14,7 @@ import {
   WEBHOOK_LEASE_MS,
 } from "./webhookIdempotency";
 
-const logger = pino({ name: "whatsapp-webhook" });
+const logger = createLogger("webhook");
 
 import {
   getSession,
