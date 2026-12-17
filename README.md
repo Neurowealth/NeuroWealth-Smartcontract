@@ -612,7 +612,7 @@ Webhook: Same server as agent, or a separate serverless function
 
 
 ## Contributing
-Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md) for details on our code of conduct, development setup, and the process for submitting pull requests.
+Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md) and [Code of Conduct](CODE_OF_CONDUCT.md) for details on community standards, development setup, and the process for submitting pull requests.
 
 ### Quick Start for Contributors
 1. **Fork the repo**, then:

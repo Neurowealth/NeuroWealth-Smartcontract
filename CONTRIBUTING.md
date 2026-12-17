@@ -4,6 +4,8 @@ Thank you for your interest in contributing to NeuroWealth! We welcome contribut
 
 This guide will help you get started with our development process, issue labeling, and coding standards.
 
+This project and everyone participating in it is governed by our [Code of Conduct](CODE_OF_CONDUCT.md). By participating, you are expected to uphold it. Report unacceptable behavior as described in its [Reporting](CODE_OF_CONDUCT.md#reporting) section.
+
 ## Table of Contents
 - [Good First Issues](#good-first-issues)
 - [Reporting Issues](#reporting-issues)
