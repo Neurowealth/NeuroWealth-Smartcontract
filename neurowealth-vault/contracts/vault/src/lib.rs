@@ -374,6 +374,32 @@ pub enum VaultError {
     /// the old pool with no way to exit them. The owner must first rebalance
     /// the position out (or fully withdraw) before rotating the address.
     PoolRotationWhileDeployed = 96,
+
+    // ========================================================================
+    // Native multi-sig governance (#464)
+    // ========================================================================
+    /// No multi-sig configuration is registered; the operation requires one.
+    MultisigNotConfigured = 97,
+    /// The approval threshold must be in `1..=signers.len()`.
+    MultisigThresholdInvalid = 98,
+    /// A multi-sig configuration requires at least one signer.
+    MultisigNoSigners = 99,
+    /// The signer list contains the same address more than once.
+    MultisigDuplicateSigner = 100,
+    /// The caller is not a registered multi-sig signer.
+    MultisigSignerNotAuthorized = 101,
+    /// This signer already approved the proposal (duplicate approval).
+    MultisigApprovalAlreadyExists = 102,
+    /// The proposal has fewer than `threshold` distinct approvals.
+    MultisigThresholdNotMet = 103,
+    /// No proposal exists for the supplied id.
+    MultisigProposalNotFound = 104,
+    /// The proposal was created for a different operation.
+    MultisigOperationMismatch = 105,
+    /// The signer has no approval to revoke on this proposal.
+    MultisigApprovalNotFound = 106,
+    /// A legacy single-owner entry point was used while multi-sig is active.
+    MultisigRequired = 107,
 }
 
 impl VaultError {
@@ -689,6 +715,23 @@ pub enum DataKeyExt {
     /// are permitted to call `receive_migration`. An absent key means no
     /// source vault has been approved yet.
     AllowedMigrationSources,
+
+    // ========================================================================
+    // Native multi-sig governance (#464)
+    // ========================================================================
+    /// M-of-N signer configuration for sensitive owner operations (#464).
+    ///
+    /// Absent means single-owner governance (the pre-#464 behaviour). Present
+    /// means owner-only sensitive operations must additionally collect
+    /// `threshold` distinct approvals from the configured `signers`.
+    MultisigConfig,
+    /// A pending multi-sig proposal and its collected approvals (#464).
+    ///
+    /// Keyed by the auto-incrementing proposal id; proposals are removed when
+    /// executed so the same approval set can never authorize two calls.
+    MultisigProposal(u32),
+    /// Next multi-sig proposal id (#464).
+    MultisigNextProposalId,
 }
 
 /// Owner-configured allowance for one rate-limit category.
@@ -764,6 +807,38 @@ pub struct DepositSnapshot {
     pub principal: i128,
     /// Unix timestamp (seconds) of the first deposit, from the ledger.
     pub deposited_at: u64,
+}
+
+// ============================================================================
+// NATIVE MULTI-SIG GOVERNANCE (#464)
+// ============================================================================
+
+/// M-of-N signer set for sensitive owner operations (#464).
+///
+/// Installed by the (single) owner via `configure_multisig`. Once present, the
+/// sensitive owner entry points (`set_tvl_cap` and `schedule_upgrade`, plus
+/// their multisig variants) require a proposal with at least `threshold`
+/// distinct approvals from `signers` before they take effect. Removing the
+/// configuration via `disable_multisig` restores single-owner governance.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultisigConfig {
+    /// Authorized signer addresses (deduplicated at configuration time).
+    pub signers: Vec<Address>,
+    /// Number of distinct signer approvals required (M in M-of-N).
+    pub threshold: u32,
+}
+
+/// A pending multi-sig proposal and the approvals collected for it (#464).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultisigProposalRecord {
+    /// Operation this proposal authorizes (e.g. `set_tvl_cap`, `sched_upgr`).
+    pub operation: Symbol,
+    /// Address that created the proposal (must be a configured signer).
+    pub proposer: Address,
+    /// Distinct signers that have approved; a signer can appear only once.
+    pub approvers: Vec<Address>,
 }
 
 // ============================================================================
@@ -892,6 +967,86 @@ pub struct WithdrawEvent {
     pub amount: i128,
     /// Number of vault shares burned for this withdrawal
     pub shares: i128,
+}
+
+/// Emitted when the owner installs or replaces the multi-sig configuration (#464).
+///
+/// # Topics
+/// - `SymbolShort("ms_cfg")` (`TOPIC_MULTISIG_CONFIGURED`)
+#[contracttype]
+pub struct MultisigConfiguredEvent {
+    /// Number of registered signers (N).
+    pub signer_count: u32,
+    /// Approvals required for a sensitive operation (M).
+    pub threshold: u32,
+}
+
+/// Emitted when the owner removes the multi-sig configuration (#464).
+///
+/// # Topics
+/// - `SymbolShort("ms_off")` (`TOPIC_MULTISIG_DISABLED`)
+#[contracttype]
+pub struct MultisigDisabledEvent {
+    /// Owner that disabled the configuration.
+    pub owner: Address,
+}
+
+/// Emitted when a signer creates a new multi-sig proposal (#464).
+///
+/// # Topics
+/// - `SymbolShort("ms_prop")` (`TOPIC_MULTISIG_PROPOSAL_CREATED`)
+#[contracttype]
+pub struct MultisigProposalCreatedEvent {
+    /// Auto-incrementing proposal id.
+    pub proposal_id: u32,
+    /// Operation the proposal authorizes.
+    pub operation: Symbol,
+    /// Signer that created the proposal.
+    pub proposer: Address,
+}
+
+/// Emitted on every distinct approval recorded for a proposal (#464).
+///
+/// # Topics
+/// - `SymbolShort("ms_appr")` (`TOPIC_MULTISIG_APPROVAL_RECORDED`)
+#[contracttype]
+pub struct MultisigApprovalRecordedEvent {
+    /// Proposal being approved.
+    pub proposal_id: u32,
+    /// Signer that approved.
+    pub approver: Address,
+    /// Total approvals collected so far.
+    pub approvals: u32,
+    /// Approvals required to execute.
+    pub threshold: u32,
+}
+
+/// Emitted when a signer revokes a previously recorded approval (#464).
+///
+/// # Topics
+/// - `SymbolShort("ms_rev")` (`TOPIC_MULTISIG_APPROVAL_REVOKED`)
+#[contracttype]
+pub struct MultisigApprovalRevokedEvent {
+    /// Proposal whose approval was revoked.
+    pub proposal_id: u32,
+    /// Signer that revoked.
+    pub approver: Address,
+    /// Total approvals remaining.
+    pub approvals: u32,
+}
+
+/// Emitted when a proposal reaches threshold and its operation executes (#464).
+///
+/// # Topics
+/// - `SymbolShort("ms_exec")` (`TOPIC_MULTISIG_OPERATION_EXECUTED`)
+#[contracttype]
+pub struct MultisigOperationExecutedEvent {
+    /// Executed proposal id.
+    pub proposal_id: u32,
+    /// Operation that was executed.
+    pub operation: Symbol,
+    /// Number of approvals that authorized the execution.
+    pub approvals: u32,
 }
 
 /// Emitted when the AI agent rebalances funds between yield strategies.
@@ -2393,7 +2548,10 @@ use topics::{
     TOPIC_INIT, TOPIC_LIMITS_UPDATED, TOPIC_MAX_FAILURES_UPDATED, TOPIC_MIGRATE,
     TOPIC_MIGRATION_PAUSED, TOPIC_MIGRATION_RECEIVED, TOPIC_MIGRATION_TARGET_CANCELLED,
     TOPIC_MIGRATION_TARGET_SCHEDULED, TOPIC_MIGRATION_TARGET_UPDATED, TOPIC_MULTI_PROTOCOL_MODE,
-    TOPIC_OWNERSHIP_CANCELLED, TOPIC_OWNERSHIP_INITIATED, TOPIC_OWNERSHIP_TRANSFERRED,
+    TOPIC_MULTISIG_APPROVAL_RECORDED, TOPIC_MULTISIG_APPROVAL_REVOKED,
+    TOPIC_MULTISIG_CONFIGURED, TOPIC_MULTISIG_DISABLED, TOPIC_MULTISIG_OPERATION_EXECUTED,
+    TOPIC_MULTISIG_PROPOSAL_CREATED, TOPIC_OWNERSHIP_CANCELLED, TOPIC_OWNERSHIP_INITIATED,
+    TOPIC_OWNERSHIP_TRANSFERRED,
     TOPIC_PAUSED, TOPIC_PROTOCOL_ADAPTER_UPDATED, TOPIC_PROTOCOL_ALLOCATION_CHANGED,
     TOPIC_PROTOCOL_APY_UPDATED, TOPIC_PROTOCOL_CHANGED, TOPIC_PROTOCOL_WHITELIST_UPDATED,
     TOPIC_QUEUE_CONFIG_UPDATED, TOPIC_RATE_LIMIT_CONFIG_UPDATED, TOPIC_RATE_LIMIT_HIT,
@@ -3498,12 +3656,64 @@ impl NeuroWealthVault {
     /// - If the USDC transfer fails.
     /// - If the user's withdrawal rate-limit bucket is exhausted.
     pub fn withdraw(env: Env, user: Address, amount: i128) {
-        Self::require_initialized(&env);
-        user.require_auth();
-        Self::require_not_paused(&env);
-        Self::require_positive_amount(&env, amount);
-        Self::enforce_user_rate_limit(&env, &user, RATE_LIMIT_WITHDRAW);
-        let (paid, burned) = Self::burn_and_pay(&env, &user, amount, BurnAndPayMode::Requested);
+        let (paid, burned) = Self::execute_user_withdrawal(
+            &env,
+            &user,
+            amount,
+            BurnAndPayMode::Requested,
+            None,
+        );
+
+        env.events().publish(
+            (TOPIC_WITHDRAW, user.clone()),
+            WithdrawEvent {
+                user,
+                amount: paid,
+                shares: burned,
+            },
+        );
+    }
+
+    /// Withdraws USDC with an explicit minimum amount the user must receive (#463).
+    ///
+    /// Behaviour is identical to [`withdraw`](crate::NeuroWealthVault::withdraw),
+    /// except that the *executed* payout is checked against `min_amount_out`:
+    /// - `None` disables the check (exactly the legacy `withdraw` behaviour).
+    /// - `Some(min)` requires `paid >= min`; a DEX-routed withdrawal that
+    ///   returns less USDC than `min` panics with `MinOutNotMet` and the whole
+    ///   transaction (including the share burn and transfer) is reverted.
+    ///
+    /// This is a separate entry point rather than an extra argument on
+    /// `withdraw` because Soroban entry-point signatures form the contract ABI:
+    /// adding a parameter to an existing function would break every deployed
+    /// client. Keeping the original signature intact preserves backward
+    /// compatibility while offering the new protection.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - The Soroban environment.
+    /// * `user` - The user address withdrawing funds (must authorize).
+    /// * `amount` - Amount of USDC to withdraw (7 decimal places).
+    /// * `min_amount_out` - Minimum USDC the user accepts, or `None` for no check.
+    ///
+    /// # Panics
+    ///
+    /// - Every condition documented on [`withdraw`](crate::NeuroWealthVault::withdraw).
+    /// - If `min_amount_out` is negative (`MinOutMustBeNonNegative`).
+    /// - If the executed payout is below `min_amount_out` (`MinOutNotMet`).
+    pub fn withdraw_with_min_out(
+        env: Env,
+        user: Address,
+        amount: i128,
+        min_amount_out: Option<i128>,
+    ) {
+        let (paid, burned) = Self::execute_user_withdrawal(
+            &env,
+            &user,
+            amount,
+            BurnAndPayMode::Requested,
+            min_amount_out,
+        );
 
         env.events().publish(
             (TOPIC_WITHDRAW, user.clone()),
@@ -3554,11 +3764,58 @@ impl NeuroWealthVault {
     /// - If the USDC transfer fails.
     /// - If the user's withdrawal rate-limit bucket is exhausted.
     pub fn withdraw_all(env: Env, user: Address) -> i128 {
-        Self::require_initialized(&env);
-        user.require_auth();
-        Self::require_not_paused(&env);
-        Self::enforce_user_rate_limit(&env, &user, RATE_LIMIT_WITHDRAW);
-        let (paid, burned) = Self::burn_and_pay(&env, &user, 0, BurnAndPayMode::All);
+        let (paid, burned) =
+            Self::execute_user_withdrawal(&env, &user, 0, BurnAndPayMode::All, None);
+
+        env.events().publish(
+            (TOPIC_WITHDRAW, user.clone()),
+            WithdrawEvent {
+                user: user.clone(),
+                amount: paid,
+                shares: burned,
+            },
+        );
+
+        paid
+    }
+
+    /// Withdraws the user's entire position with a minimum expected payout (#463).
+    ///
+    /// Mirrors [`withdraw_all`](crate::NeuroWealthVault::withdraw_all) but checks
+    /// the executed payout against `min_amount_out`. `None` leaves legacy
+    /// behaviour unchanged; `Some(min)` reverts the whole transaction with
+    /// `MinOutNotMet` when the DEX/Blend exit returns fewer USDC than `min`.
+    ///
+    /// A dust-only position (redeemable for zero stroops) always pays zero, so
+    /// callers should pass `None` or `Some(0)` for such redemptions.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - The Soroban environment.
+    /// * `user` - The user address withdrawing funds (must authorize).
+    /// * `min_amount_out` - Minimum USDC the user accepts, or `None` for no check.
+    ///
+    /// # Returns
+    ///
+    /// The amount of USDC actually paid to the user.
+    ///
+    /// # Panics
+    ///
+    /// - Every condition documented on [`withdraw_all`](crate::NeuroWealthVault::withdraw_all).
+    /// - If `min_amount_out` is negative (`MinOutMustBeNonNegative`).
+    /// - If the executed payout is below `min_amount_out` (`MinOutNotMet`).
+    pub fn withdraw_all_with_min_out(
+        env: Env,
+        user: Address,
+        min_amount_out: Option<i128>,
+    ) -> i128 {
+        let (paid, burned) = Self::execute_user_withdrawal(
+            &env,
+            &user,
+            0,
+            BurnAndPayMode::All,
+            min_amount_out,
+        );
 
         env.events().publish(
             (TOPIC_WITHDRAW, user.clone()),
@@ -5756,6 +6013,353 @@ impl NeuroWealthVault {
     // ADMINISTRATIVE - CONFIGURATION
     // ==========================================================================
 
+    // -------------------------------------------------------------------------
+    // Native multi-sig governance (#464)
+    // -------------------------------------------------------------------------
+
+    /// Installs or replaces the M-of-N signer set for sensitive owner operations (#464).
+    ///
+    /// Only the current (single) owner may call this, so governance can be
+    /// migrated from single-sig to multi-sig without a contract upgrade. While
+    /// a configuration is present, sensitive operations additionally require a
+    /// proposal with at least `threshold` distinct approvals from `signers`.
+    /// `disable_multisig` restores the original single-owner behaviour.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - The Soroban environment.
+    /// * `owner` - The current owner (must authorize).
+    /// * `signers` - Authorized signer addresses; must be non-empty and unique.
+    /// * `threshold` - Approvals required; must be in `1..=signers.len()`.
+    ///
+    /// # Events
+    ///
+    /// Emits `MultisigConfiguredEvent`.
+    ///
+    /// # Panics
+    ///
+    /// - If `owner` is not the stored owner.
+    /// - If `signers` is empty, contains duplicates, or `threshold` is invalid.
+    pub fn configure_multisig(env: Env, owner: Address, signers: Vec<Address>, threshold: u32) {
+        Self::require_initialized(&env);
+        owner.require_auth();
+        let stored_owner = Self::require_owner(&env);
+        Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
+
+        Self::require(
+            &env,
+            !signers.is_empty(),
+            VaultError::MultisigNoSigners,
+        );
+        Self::require(
+            &env,
+            threshold >= 1 && threshold as usize <= signers.len() as usize,
+            VaultError::MultisigThresholdInvalid,
+        );
+
+        let mut seen: Vec<Address> = vec![&env];
+        for signer in signers.iter() {
+            Self::require(
+                &env,
+                !seen.contains(&signer),
+                VaultError::MultisigDuplicateSigner,
+            );
+            seen.push_back(signer);
+        }
+
+        let config = MultisigConfig {
+            signers,
+            threshold,
+        };
+        env.storage()
+            .instance()
+            .set(&DataKeyExt::MultisigConfig, &config);
+
+        env.events().publish(
+            (TOPIC_MULTISIG_CONFIGURED,),
+            MultisigConfiguredEvent {
+                signer_count: config.signers.len() as u32,
+                threshold: config.threshold,
+            },
+        );
+    }
+
+    /// Removes the multi-sig configuration, restoring single-owner governance (#464).
+    ///
+    /// Only the current owner may call this. Outstanding proposals become inert:
+    /// the multisig-gated entry points reject them with `MultisigNotConfigured`,
+    /// and the legacy single-owner entry points become available again. This is
+    /// the emergency recovery path if the signer set becomes unreachable.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - The Soroban environment.
+    /// * `owner` - The current owner (must authorize).
+    ///
+    /// # Events
+    ///
+    /// Emits `MultisigDisabledEvent`.
+    ///
+    /// # Panics
+    ///
+    /// - If `owner` is not the stored owner.
+    pub fn disable_multisig(env: Env, owner: Address) {
+        Self::require_initialized(&env);
+        owner.require_auth();
+        let stored_owner = Self::require_owner(&env);
+        Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
+
+        env.storage()
+            .instance()
+            .remove(&DataKeyExt::MultisigConfig);
+
+        env.events().publish(
+            (TOPIC_MULTISIG_DISABLED,),
+            MultisigDisabledEvent { owner },
+        );
+    }
+
+    /// Creates a proposal for a sensitive owner operation (#464).
+    ///
+    /// The proposer must be a configured signer. The returned id identifies the
+    /// authorization record that signers approve and that the gated operation
+    /// consumes. A proposal is single-use: it is deleted once executed.
+    ///
+    /// Signers must verify the intended call parameters off-chain before
+    /// approving: the on-chain record binds approvals to the *operation id* and
+    /// proposal id, not to a hash of the argument bytes.
+    ///
+    /// Known operation ids: `symbol_short!("tvl_cap")` for `set_tvl_cap_multisig`,
+    /// `symbol_short!("upg_sched")` for `schedule_upgrade_multisig`.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - The Soroban environment.
+    /// * `proposer` - A configured signer (must authorize).
+    /// * `operation` - Operation id the proposal authorizes.
+    ///
+    /// # Returns
+    ///
+    /// The newly allocated proposal id.
+    ///
+    /// # Events
+    ///
+    /// Emits `MultisigProposalCreatedEvent`.
+    ///
+    /// # Panics
+    ///
+    /// - If no multi-sig configuration exists (`MultisigNotConfigured`).
+    /// - If `proposer` is not a configured signer (`MultisigSignerNotAuthorized`).
+    pub fn create_multisig_proposal(
+        env: Env,
+        proposer: Address,
+        operation: Symbol,
+    ) -> u32 {
+        Self::require_initialized(&env);
+        proposer.require_auth();
+        let config = Self::require_multisig_config(&env);
+        Self::require(
+            &env,
+            config.signers.contains(&proposer),
+            VaultError::MultisigSignerNotAuthorized,
+        );
+
+        let proposal_id: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKeyExt::MultisigNextProposalId)
+            .unwrap_or(1);
+        let next_id = proposal_id
+            .checked_add(1)
+            .expect("vault: multisig proposal id overflow");
+
+        let record = MultisigProposalRecord {
+            operation: operation.clone(),
+            proposer: proposer.clone(),
+            approvers: vec![&env],
+        };
+        env.storage().instance().set(
+            &DataKeyExt::MultisigProposal(proposal_id),
+            &record,
+        );
+        env.storage()
+            .instance()
+            .set(&DataKeyExt::MultisigNextProposalId, &next_id);
+
+        env.events().publish(
+            (TOPIC_MULTISIG_PROPOSAL_CREATED,),
+            MultisigProposalCreatedEvent {
+                proposal_id,
+                operation,
+                proposer,
+            },
+        );
+
+        proposal_id
+    }
+
+    /// Records a signer's approval for a multi-sig proposal (#464).
+    ///
+    /// A signer may approve a given proposal only once; repeated approvals are
+    /// rejected with `MultisigApprovalAlreadyExists`. The proposer is not
+    /// auto-approved and may approve explicitly like any other signer.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - The Soroban environment.
+    /// * `approver` - A configured signer (must authorize).
+    /// * `proposal_id` - Id of the proposal to approve.
+    ///
+    /// # Events
+    ///
+    /// Emits `MultisigApprovalRecordedEvent`.
+    ///
+    /// # Panics
+    ///
+    /// - If no multi-sig configuration exists (`MultisigNotConfigured`).
+    /// - If the proposal does not exist (`MultisigProposalNotFound`).
+    /// - If `approver` is not a signer (`MultisigSignerNotAuthorized`).
+    /// - If `approver` already approved (`MultisigApprovalAlreadyExists`).
+    pub fn approve_multisig_proposal(env: Env, approver: Address, proposal_id: u32) {
+        Self::require_initialized(&env);
+        approver.require_auth();
+        let config = Self::require_multisig_config(&env);
+        Self::require(
+            &env,
+            config.signers.contains(&approver),
+            VaultError::MultisigSignerNotAuthorized,
+        );
+
+        let mut record: MultisigProposalRecord =
+            env.storage()
+                .instance()
+                .get(&DataKeyExt::MultisigProposal(proposal_id))
+                .unwrap_or_else(|| panic_with_error!(&env, VaultError::MultisigProposalNotFound));
+
+        Self::require(
+            &env,
+            !record.approvers.contains(&approver),
+            VaultError::MultisigApprovalAlreadyExists,
+        );
+
+        record.approvers.push_back(approver.clone());
+        let approvals = record.approvers.len() as u32;
+        env.storage()
+            .instance()
+            .set(&DataKeyExt::MultisigProposal(proposal_id), &record);
+
+        env.events().publish(
+            (TOPIC_MULTISIG_APPROVAL_RECORDED,),
+            MultisigApprovalRecordedEvent {
+                proposal_id,
+                approver,
+                approvals,
+                threshold: config.threshold,
+            },
+        );
+    }
+
+    /// Revokes a previously recorded approval (#464).
+    ///
+    /// A signer may withdraw their approval while the proposal is still pending.
+    /// Revoking when the signer has not approved panics with
+    /// `MultisigApprovalNotFound`.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - The Soroban environment.
+    /// * `approver` - The signer revoking (must authorize).
+    /// * `proposal_id` - Id of the proposal.
+    ///
+    /// # Events
+    ///
+    /// Emits `MultisigApprovalRevokedEvent`.
+    ///
+    /// # Panics
+    ///
+    /// - If no multi-sig configuration exists (`MultisigNotConfigured`).
+    /// - If the proposal does not exist (`MultisigProposalNotFound`).
+    /// - If `approver` has no approval on the proposal (`MultisigApprovalNotFound`).
+    pub fn revoke_multisig_approval(env: Env, approver: Address, proposal_id: u32) {
+        Self::require_initialized(&env);
+        approver.require_auth();
+        Self::require_multisig_config(&env);
+
+        let mut record: MultisigProposalRecord =
+            env.storage()
+                .instance()
+                .get(&DataKeyExt::MultisigProposal(proposal_id))
+                .unwrap_or_else(|| panic_with_error!(&env, VaultError::MultisigProposalNotFound));
+
+        let position = record.approvers.first_index_of(&approver);
+        let index = position
+            .unwrap_or_else(|| panic_with_error!(&env, VaultError::MultisigApprovalNotFound));
+        record.approvers.remove(index as u32);
+        let approvals = record.approvers.len() as u32;
+        env.storage()
+            .instance()
+            .set(&DataKeyExt::MultisigProposal(proposal_id), &record);
+
+        env.events().publish(
+            (TOPIC_MULTISIG_APPROVAL_REVOKED,),
+            MultisigApprovalRevokedEvent {
+                proposal_id,
+                approver,
+                approvals,
+            },
+        );
+    }
+
+    /// Sets the TVL cap under M-of-N multi-sig approval (#464).
+    ///
+    /// Consumes a `tvl_cap` proposal that has at least `threshold` approvals and
+    /// then applies exactly the same validation and event as `set_tvl_cap`.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - The Soroban environment.
+    /// * `proposal_id` - An executable `tvl_cap` proposal.
+    /// * `cap` - New TVL cap in USDC units (7 decimal places).
+    ///
+    /// # Events
+    ///
+    /// Emits `MultisigOperationExecutedEvent` and `TvlCapUpdatedEvent`.
+    ///
+    /// # Panics
+    ///
+    /// - If multi-sig is not configured, the proposal is missing/wrong, or below
+    ///   threshold (`Multisig*` errors).
+    /// - If `cap` is negative (`TvlCapCannotBeNegative`).
+    pub fn set_tvl_cap_multisig(env: Env, proposal_id: u32, cap: i128) {
+        Self::require_initialized(&env);
+        Self::consume_multisig_approval(&env, proposal_id, symbol_short!("tvl_cap"));
+        Self::set_tvl_cap_internal(&env, cap);
+    }
+
+    /// Returns the active multi-sig configuration, or `None` when single-sig (#464).
+    pub fn get_multisig_config(env: Env) -> Option<MultisigConfig> {
+        env.storage()
+            .instance()
+            .get(&DataKeyExt::MultisigConfig)
+    }
+
+    /// Returns a multi-sig proposal record, or `None` if it was executed/never created (#464).
+    pub fn get_multisig_proposal(env: Env, proposal_id: u32) -> Option<MultisigProposalRecord> {
+        env.storage()
+            .instance()
+            .get(&DataKeyExt::MultisigProposal(proposal_id))
+    }
+
+    /// Returns the number of distinct approvals collected on a proposal (#464).
+    ///
+    /// Returns `0` for a missing (unexecuted or unknown) proposal.
+    pub fn get_multisig_approval_count(env: Env, proposal_id: u32) -> u32 {
+        env.storage()
+            .instance()
+            .get::<DataKeyExt, MultisigProposalRecord>(&DataKeyExt::MultisigProposal(proposal_id))
+            .map_or(0, |record| record.approvers.len() as u32)
+    }
+
     /// Sets the TVL (Total Value Locked) cap for the vault.
     ///
     /// Maximum total USDC that can be deposited in the vault.
@@ -5782,27 +6386,13 @@ impl NeuroWealthVault {
     /// # Panics
     ///
     /// - If the caller is not the owner.
+    /// - If multi-sig is configured; use `set_tvl_cap_multisig` instead (#464).
     /// - If the cap is negative.
     pub fn set_tvl_cap(env: Env, cap: i128) {
         Self::require_initialized(&env);
         Self::require_is_owner(&env);
-
-        if cap < 0 {
-            panic_with_error!(&env, VaultError::TvlCapCannotBeNegative);
-        }
-
-        let old_tvl_cap = Self::read_tvl_cap(&env, 0_i128);
-
-        Self::write_tvl_cap(&env, cap);
-
-        env.events().publish(
-            (TOPIC_TVL_CAP_UPDATED,),
-            TvlCapUpdatedEvent {
-                old_cap: old_tvl_cap,
-                new_cap: cap,
-                timestamp: env.ledger().timestamp(),
-            },
-        );
+        Self::require_no_multisig(&env);
+        Self::set_tvl_cap_internal(&env, cap);
     }
 
     /// Sets the maximum deposit amount per user.
@@ -8224,6 +8814,7 @@ impl NeuroWealthVault {
     ///
     /// - If the vault is paused.
     /// - If the caller is not the stored owner.
+    /// - If multi-sig is configured; use `schedule_upgrade_multisig` instead (#464).
     /// - If an upgrade is already pending (`TimelockAlreadyPending`).
     pub fn schedule_upgrade(env: Env, owner: Address, new_wasm_hash: BytesN<32>) {
         Self::require_initialized(&env);
@@ -8232,36 +8823,39 @@ impl NeuroWealthVault {
 
         let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
+        Self::require_no_multisig(&env);
 
-        Self::require(
-            &env,
-            !env.storage().instance().has(&DataKey::PendingUpgrade),
-            VaultError::TimelockAlreadyPending,
-        );
+        Self::schedule_upgrade_internal(&env, new_wasm_hash);
+    }
 
-        Self::require(
-            &env,
-            new_wasm_hash != BytesN::from_array(&env, &[0u8; 32]),
-            VaultError::InvalidStrategy,
-        );
-
-        let effective_ledger = env
-            .ledger()
-            .sequence()
-            .saturating_add(UPGRADE_TIMELOCK_LEDGERS);
-
-        env.storage().instance().set(
-            &DataKey::PendingUpgrade,
-            &(new_wasm_hash.clone(), effective_ledger),
-        );
-
-        env.events().publish(
-            (TOPIC_UPGRADE_SCHEDULED,),
-            UpgradeScheduledEvent {
-                new_wasm_hash,
-                effective_ledger,
-            },
-        );
+    /// Schedules a contract upgrade under M-of-N multi-sig approval (#464).
+    ///
+    /// Consumes an `upg_sched` proposal that has at least `threshold` approvals
+    /// and then runs the unchanged two-step upgrade flow: a pending hash with a
+    /// timelock is stored, and `execute_upgrade` still finalizes it after the
+    /// delay. The timelock is therefore preserved — multi-sig only gates the
+    /// sensitive scheduling decision.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - The Soroban environment.
+    /// * `proposal_id` - An executable `upg_sched` proposal.
+    /// * `new_wasm_hash` - Hash of the uploaded WASM to activate.
+    ///
+    /// # Events
+    ///
+    /// Emits `MultisigOperationExecutedEvent` and `UpgradeScheduledEvent`.
+    ///
+    /// # Panics
+    ///
+    /// - If multi-sig is not configured, the proposal is missing/wrong, or below
+    ///   threshold (`Multisig*` errors).
+    /// - If the vault is paused, an upgrade is already pending, or the hash is zero.
+    pub fn schedule_upgrade_multisig(env: Env, proposal_id: u32, new_wasm_hash: BytesN<32>) {
+        Self::require_initialized(&env);
+        Self::require_not_paused(&env);
+        Self::consume_multisig_approval(&env, proposal_id, symbol_short!("upg_sched"));
+        Self::schedule_upgrade_internal(&env, new_wasm_hash);
     }
 
     /// Executes a scheduled upgrade after the timelock has elapsed (step 2 of 2). (#316)
@@ -8288,6 +8882,9 @@ impl NeuroWealthVault {
     /// - If no pending upgrade exists (`NoTimelockPending`).
     /// - If the timelock delay has not yet elapsed (`TimelockNotExpired`).
     /// - If the pending hash does not correspond to an uploaded WASM binary.
+    ///
+    /// A multi-sig-scheduled upgrade is still finalized here by the owner: the
+    /// M-of-N gate applies to scheduling only, and the timelock is unchanged.
     pub fn execute_upgrade(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
@@ -11156,6 +11753,120 @@ impl NeuroWealthVault {
         owner.require_auth();
     }
 
+    /// Rejects legacy single-owner calls to sensitive operations while multi-sig
+    /// is configured (#464). Without this, an owner could bypass the M-of-N
+    /// gate by calling `set_tvl_cap`/`schedule_upgrade` directly.
+    #[inline]
+    fn require_no_multisig(env: &Env) {
+        Self::require(
+            env,
+            !env.storage()
+                .instance()
+                .has(&DataKeyExt::MultisigConfig),
+            VaultError::MultisigRequired,
+        );
+    }
+
+    /// Returns the active multi-sig configuration or rejects when single-sig (#464).
+    #[inline]
+    fn require_multisig_config(env: &Env) -> MultisigConfig {
+        env.storage()
+            .instance()
+            .get(&DataKeyExt::MultisigConfig)
+            .unwrap_or_else(|| panic_with_error!(env, VaultError::MultisigNotConfigured))
+    }
+
+    /// Validates and consumes an executable multi-sig proposal (#464).
+    ///
+    /// The proposal must exist, target `expected_operation`, and hold at least
+    /// `threshold` distinct approvals. On success the proposal is removed so the
+    /// same approvals cannot authorize a second call, and a
+    /// `MultisigOperationExecutedEvent` is emitted.
+    fn consume_multisig_approval(env: &Env, proposal_id: u32, expected_operation: Symbol) -> u32 {
+        let config = Self::require_multisig_config(env);
+        let record: MultisigProposalRecord = env
+            .storage()
+            .instance()
+            .get(&DataKeyExt::MultisigProposal(proposal_id))
+            .unwrap_or_else(|| panic_with_error!(env, VaultError::MultisigProposalNotFound));
+
+        Self::require(
+            env,
+            record.operation == expected_operation,
+            VaultError::MultisigOperationMismatch,
+        );
+        let approvals = record.approvers.len() as u32;
+        Self::require(
+            env,
+            approvals >= config.threshold,
+            VaultError::MultisigThresholdNotMet,
+        );
+
+        env.storage()
+            .instance()
+            .remove(&DataKeyExt::MultisigProposal(proposal_id));
+        env.events().publish(
+            (TOPIC_MULTISIG_OPERATION_EXECUTED,),
+            MultisigOperationExecutedEvent {
+                proposal_id,
+                operation: record.operation,
+                approvals,
+            },
+        );
+
+        approvals
+    }
+
+    /// Applies a validated TVL cap change and emits `TvlCapUpdatedEvent` (#464).
+    fn set_tvl_cap_internal(env: &Env, cap: i128) {
+        if cap < 0 {
+            panic_with_error!(env, VaultError::TvlCapCannotBeNegative);
+        }
+
+        let old_tvl_cap = Self::read_tvl_cap(env, 0_i128);
+        Self::write_tvl_cap(env, cap);
+
+        env.events().publish(
+            (TOPIC_TVL_CAP_UPDATED,),
+            TvlCapUpdatedEvent {
+                old_cap: old_tvl_cap,
+                new_cap: cap,
+                timestamp: env.ledger().timestamp(),
+            },
+        );
+    }
+
+    /// Stores a validated pending upgrade and emits `UpgradeScheduledEvent` (#464).
+    fn schedule_upgrade_internal(env: &Env, new_wasm_hash: BytesN<32>) {
+        Self::require(
+            env,
+            !env.storage().instance().has(&DataKey::PendingUpgrade),
+            VaultError::TimelockAlreadyPending,
+        );
+        Self::require(
+            env,
+            new_wasm_hash != BytesN::from_array(env, &[0u8; 32]),
+            VaultError::InvalidStrategy,
+        );
+
+        let effective_ledger = env
+            .ledger()
+            .sequence()
+            .saturating_add(UPGRADE_TIMELOCK_LEDGERS);
+        env.storage().instance().set(
+            &DataKey::PendingUpgrade,
+            &(new_wasm_hash.clone(), effective_ledger),
+        );
+
+        env.events().publish(
+            (TOPIC_UPGRADE_SCHEDULED,),
+            UpgradeScheduledEvent {
+                new_wasm_hash,
+                effective_ledger,
+            },
+        );
+    }
+
     /// Validates that `caller` is the AI agent or the standby agent (#653).
     ///
     /// When a standby agent key is configured, both the primary agent and the
@@ -11593,6 +12304,42 @@ impl NeuroWealthVault {
                 &updated,
             );
         }
+    }
+
+    /// Shared entry-point body for the four user withdrawal functions.
+    ///
+    /// Runs the common guards, executes the burn-and-pay, and — when the caller
+    /// opted in — verifies that the amount actually transferred to the user is
+    /// at least `min_amount_out`. The check happens after `burn_and_pay` because
+    /// the executed payout is only known at that point; Soroban reverts every
+    /// state change in the invocation on panic, so a rejected withdrawal leaves
+    /// the shares, balances, and protocol positions untouched (#463).
+    fn execute_user_withdrawal(
+        env: &Env,
+        user: &Address,
+        assets_requested: i128,
+        mode: BurnAndPayMode,
+        min_amount_out: Option<i128>,
+    ) -> (i128, i128) {
+        Self::require_initialized(env);
+        user.require_auth();
+        Self::require_not_paused(env);
+        if mode == BurnAndPayMode::Requested {
+            Self::require_positive_amount(env, assets_requested);
+        }
+        Self::enforce_user_rate_limit(env, user, RATE_LIMIT_WITHDRAW);
+
+        if let Some(min) = min_amount_out {
+            Self::require(env, min >= 0, VaultError::MinOutMustBeNonNegative);
+        }
+
+        let (paid, burned) = Self::burn_and_pay(env, user, assets_requested, mode);
+
+        if let Some(min) = min_amount_out {
+            Self::require(env, paid >= min, VaultError::MinOutNotMet);
+        }
+
+        (paid, burned)
     }
 
     fn burn_and_pay(
