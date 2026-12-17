@@ -2820,10 +2820,8 @@ impl NeuroWealthVault {
         env.storage().instance().set(&DataKey::TotalAssets, &0_i128);
         env.storage().instance().set(&DataKey::Paused, &false);
         env.storage().instance().set(&DataKey::Owner, &owner);
-        env.storage().instance().set(&DataKey::TvLCap, &tvl_cap);
-        env.storage()
-            .instance()
-            .set(&DataKey::UserDepositCap, &DEFAULT_USER_DEPOSIT_CAP);
+        Self::write_tvl_cap(&env, tvl_cap);
+        Self::write_user_deposit_cap(&env, DEFAULT_USER_DEPOSIT_CAP);
         env.storage()
             .instance()
             .set(&DataKey::MinDeposit, &DEFAULT_MIN_DEPOSIT);
@@ -5259,7 +5257,7 @@ impl NeuroWealthVault {
     pub fn pause(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::OnlyOwnerCanPause);
 
         let already_paused: bool = env
@@ -5271,7 +5269,7 @@ impl NeuroWealthVault {
 
         env.storage().instance().set(&DataKey::Paused, &true);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events()
             .publish((TOPIC_PAUSED,), VaultPausedEvent { owner });
     }
@@ -5303,7 +5301,7 @@ impl NeuroWealthVault {
     pub fn unpause(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::OnlyOwnerCanUnpause);
 
         let paused: bool = env
@@ -5315,7 +5313,7 @@ impl NeuroWealthVault {
 
         env.storage().instance().set(&DataKey::Paused, &false);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events()
             .publish((TOPIC_UNPAUSED,), VaultUnpausedEvent { owner });
     }
@@ -5359,7 +5357,7 @@ impl NeuroWealthVault {
     pub fn emergency_pause(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(
             &env,
             owner == stored_owner,
@@ -5377,7 +5375,7 @@ impl NeuroWealthVault {
 
         env.storage().instance().set(&DataKey::Paused, &true);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (topics::TOPIC_EMERGENCY_PAUSED,),
             EmergencyPausedEvent { owner },
@@ -5388,7 +5386,7 @@ impl NeuroWealthVault {
     pub fn reset_circuit_breaker(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::OnlyOwnerCanUnpause);
         Self::write_consecutive_failures(&env, 0);
         env.storage().instance().set(&DataKey::Paused, &false);
@@ -5442,9 +5440,9 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
 
         // Owner-gated (not agent-gated).
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         if min_out < 0 || (min_out > i128::from(Self::BPS_DENOMINATOR)) {
@@ -5538,7 +5536,7 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         owner.require_auth();
 
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         Self::require(
@@ -5590,7 +5588,7 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         owner.require_auth();
 
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         let pending: Option<(Address, u32)> = env
@@ -5646,7 +5644,7 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         owner.require_auth();
 
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         let pending: Option<(Address, u32)> = env
@@ -5713,7 +5711,7 @@ impl NeuroWealthVault {
             .instance()
             .set(&DataKey::MigrationState, &(target, paused));
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_MIGRATION_PAUSED,),
             MigrationPausedEvent { paused, owner },
@@ -5793,13 +5791,9 @@ impl NeuroWealthVault {
             panic_with_error!(&env, VaultError::TvlCapCannotBeNegative);
         }
 
-        let old_tvl_cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TvLCap)
-            .unwrap_or(0_i128);
+        let old_tvl_cap = Self::read_tvl_cap(&env, 0_i128);
 
-        env.storage().instance().set(&DataKey::TvLCap, &cap);
+        Self::write_tvl_cap(&env, cap);
 
         env.events().publish(
             (TOPIC_TVL_CAP_UPDATED,),
@@ -5846,13 +5840,9 @@ impl NeuroWealthVault {
             panic_with_error!(&env, VaultError::UserDepositCapCannotBeNegative);
         }
 
-        let old_user_cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::UserDepositCap)
-            .unwrap_or(0_i128);
+        let old_user_cap = Self::read_user_deposit_cap(&env, 0_i128);
 
-        env.storage().instance().set(&DataKey::UserDepositCap, &cap);
+        Self::write_user_deposit_cap(&env, cap);
 
         env.events().publish(
             (TOPIC_USER_CAP_UPDATED,),
@@ -5908,21 +5898,11 @@ impl NeuroWealthVault {
             panic_with_error!(&env, VaultError::TvlCapBelowUserDepositCap);
         }
 
-        let old_user_cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::UserDepositCap)
-            .unwrap_or(0_i128);
-        let old_tvl_cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TvLCap)
-            .unwrap_or(0_i128);
+        let old_user_cap = Self::read_user_deposit_cap(&env, 0_i128);
+        let old_tvl_cap = Self::read_tvl_cap(&env, 0_i128);
 
-        env.storage()
-            .instance()
-            .set(&DataKey::UserDepositCap, &user_deposit_cap);
-        env.storage().instance().set(&DataKey::TvLCap, &tvl_cap);
+        Self::write_user_deposit_cap(&env, user_deposit_cap);
+        Self::write_tvl_cap(&env, tvl_cap);
 
         let timestamp = env.ledger().timestamp();
 
@@ -6015,19 +5995,11 @@ impl NeuroWealthVault {
             return Err(VaultError::TvlCapBelowUserDepositCap);
         }
 
-        let old_user_cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::UserDepositCap)
-            .unwrap_or(0_i128);
-        let old_tvl_cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TvLCap)
-            .unwrap_or(0_i128);
+        let old_user_cap = Self::read_user_deposit_cap(&env, 0_i128);
+        let old_tvl_cap = Self::read_tvl_cap(&env, 0_i128);
 
-        env.storage().instance().set(&DataKey::UserDepositCap, &min);
-        env.storage().instance().set(&DataKey::TvLCap, &max);
+        Self::write_user_deposit_cap(&env, min);
+        Self::write_tvl_cap(&env, max);
 
         env.events().publish(
             (TOPIC_LIMITS_UPDATED,),
@@ -6291,7 +6263,7 @@ impl NeuroWealthVault {
                 .remove(&DataKey::RateLimitGlobalState(category.clone()));
         }
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_RATE_LIMIT_CONFIG_UPDATED,),
             RateLimitConfigUpdatedEvent {
@@ -6370,7 +6342,7 @@ impl NeuroWealthVault {
             .instance()
             .set(&DataKeyExt::MaxBatchSize, &max_entries);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_BATCH_SIZE_LIMIT_UPDATED,),
             BatchSizeLimitUpdatedEvent {
@@ -6872,10 +6844,7 @@ impl NeuroWealthVault {
     /// The current TVL cap in USDC units (7 decimal places), or 0 if no cap
     pub fn get_tvl_cap(env: Env) -> i128 {
         Self::require_initialized(&env);
-        env.storage()
-            .instance()
-            .get(&DataKey::TvLCap)
-            .unwrap_or(0_i128)
+        Self::read_tvl_cap(&env, 0_i128)
     }
 
     /// Returns the current per-user deposit cap.
@@ -6887,10 +6856,7 @@ impl NeuroWealthVault {
     /// The current per-user deposit cap in USDC units (7 decimal places), or 0 if no cap
     pub fn get_user_deposit_cap(env: Env) -> i128 {
         Self::require_initialized(&env);
-        env.storage()
-            .instance()
-            .get(&DataKey::UserDepositCap)
-            .unwrap_or(0_i128)
+        Self::read_user_deposit_cap(&env, 0_i128)
     }
 
     /// Returns the current minimum deposit limit.
@@ -7097,7 +7063,7 @@ impl NeuroWealthVault {
             VaultError::TimelockAlreadyPending,
         );
 
-        let old_agent: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
+        let old_agent = Self::require_agent(&env);
         let effective_ledger = env
             .ledger()
             .sequence()
@@ -7156,7 +7122,7 @@ impl NeuroWealthVault {
             VaultError::TimelockNotExpired,
         );
 
-        let old_agent: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
+        let old_agent = Self::require_agent(&env);
 
         env.storage().instance().set(&DataKey::Agent, &new_agent);
         env.storage()
@@ -7205,7 +7171,7 @@ impl NeuroWealthVault {
             VaultError::NoTimelockPending,
         );
 
-        let old_agent: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
+        let old_agent = Self::require_agent(&env);
         let (proposed_new_agent, _expiry): (Address, u32) = env
             .storage()
             .instance()
@@ -7331,7 +7297,7 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         Self::require_is_owner(&env);
 
-        let primary: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
+        let primary = Self::require_agent(&env);
         Self::require(
             &env,
             new_standby != primary,
@@ -7344,7 +7310,7 @@ impl NeuroWealthVault {
             .instance()
             .set(&DataKeyExt::StandbyAgent, &new_standby);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_STANDBY_AGENT_UPDATED,),
             StandbyAgentUpdatedEvent {
@@ -7384,7 +7350,7 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         Self::require_is_owner(&env);
 
-        let old_primary: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
+        let old_primary = Self::require_agent(&env);
         let standby: Option<Address> = env.storage().instance().get(&DataKeyExt::StandbyAgent);
 
         let new_primary =
@@ -7403,7 +7369,7 @@ impl NeuroWealthVault {
             .instance()
             .set(&DataKeyExt::StandbyAgent, &old_primary);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_AGENT_KEY_ROTATED,),
             AgentKeyRotatedEvent {
@@ -7496,7 +7462,7 @@ impl NeuroWealthVault {
         }
         Self::add_to_supported_assets_index(&env, &asset);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_SUPPORTED_ASSETS_UPDATED, asset.clone()),
             SupportedAssetsUpdatedEvent {
@@ -7586,7 +7552,7 @@ impl NeuroWealthVault {
             .remove(&MultiAssetKey::Totals(asset.clone()));
         Self::remove_from_supported_assets_index(&env, &asset);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_SUPPORTED_ASSETS_UPDATED, asset.clone()),
             SupportedAssetsUpdatedEvent {
@@ -7682,7 +7648,7 @@ impl NeuroWealthVault {
     pub fn set_blend_pool(env: Env, owner: Address, pool_address: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(
             &env,
             owner == stored_owner,
@@ -7697,7 +7663,7 @@ impl NeuroWealthVault {
             return;
         }
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         let vault_address = env.current_contract_address();
 
         // Reject rotation while the currently configured pool still holds
@@ -7760,7 +7726,7 @@ impl NeuroWealthVault {
     pub fn set_dex_pool(env: Env, owner: Address, pool_address: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(
             &env,
             owner == stored_owner,
@@ -7775,7 +7741,7 @@ impl NeuroWealthVault {
             return;
         }
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         let vault_address = env.current_contract_address();
 
         // Same stranding guard as `set_blend_pool` (#515): refuse to rotate
@@ -7827,7 +7793,7 @@ impl NeuroWealthVault {
     pub fn set_blend_approval_ttl(env: Env, owner: Address, blend_approval_ttl: u32) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         let old_ttl = Self::get_approval_ttl_internal(&env);
@@ -7884,7 +7850,7 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         Self::require_is_owner(&env);
 
-        let current_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let current_owner = Self::require_owner(&env);
 
         env.storage()
             .instance()
@@ -7943,7 +7909,7 @@ impl NeuroWealthVault {
             VaultError::CallerIsNotPendingOwner,
         );
 
-        let old_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let old_owner = Self::require_owner(&env);
 
         env.storage().instance().set(&DataKey::Owner, &new_owner);
         env.storage().instance().remove(&DataKey::PendingOwner);
@@ -7993,7 +7959,7 @@ impl NeuroWealthVault {
             .get(&DataKey::PendingOwner)
             .unwrap_or_else(|| panic_with_error!(&env, VaultError::CallerIsNotPendingOwner));
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
 
         env.storage().instance().remove(&DataKey::PendingOwner);
 
@@ -8095,7 +8061,7 @@ impl NeuroWealthVault {
         _max_decrease_bps: u32, // Ignored - now uses owner-configured storage (#974)
     ) {
         Self::require_initialized(&env);
-        let stored_agent: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
+        let stored_agent = Self::require_agent(&env);
         let standby: Option<Address> = env.storage().instance().get(&DataKeyExt::StandbyAgent);
         // Hot-standby (#653): the standby key may also publish asset updates.
         // Absent a standby key this reduces to the original single-key check.
@@ -8145,7 +8111,7 @@ impl NeuroWealthVault {
         // CRITICAL SECURITY CHECK: Verify vault actually holds sufficient USDC
         // This prevents the agent from inflating total_assets beyond what the vault can pay out
         // We must include both idle funds in vault AND funds deployed to Blend
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         let current_protocol: Symbol = env
             .storage()
             .instance()
@@ -8264,7 +8230,7 @@ impl NeuroWealthVault {
         owner.require_auth();
         Self::require_not_paused(&env);
 
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         Self::require(
@@ -8327,7 +8293,7 @@ impl NeuroWealthVault {
         owner.require_auth();
         Self::require_not_paused(&env);
 
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         Self::require(
@@ -8394,7 +8360,7 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         owner.require_auth();
 
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         Self::require(
@@ -8606,7 +8572,7 @@ impl NeuroWealthVault {
                     .unwrap_or(false);
                 if !already_paused {
                     env.storage().instance().set(&DataKey::Paused, &true);
-                    let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+                    let owner = Self::require_owner(&env);
                     env.events()
                         .publish((TOPIC_EMERGENCY_PAUSED,), EmergencyPausedEvent { owner });
                 }
@@ -9398,7 +9364,7 @@ impl NeuroWealthVault {
     /// None.
     pub fn get_agent(env: Env) -> Address {
         Self::require_initialized(&env);
-        env.storage().instance().get(&DataKey::Agent).unwrap()
+        Self::require_agent(&env)
     }
 
     /// Returns the contract owner address.
@@ -9426,7 +9392,7 @@ impl NeuroWealthVault {
     /// None.
     pub fn get_owner(env: Env) -> Address {
         Self::require_initialized(&env);
-        env.storage().instance().get(&DataKey::Owner).unwrap()
+        Self::require_owner(&env)
     }
 
     /// Returns whether the vault is currently paused.
@@ -9532,17 +9498,13 @@ impl NeuroWealthVault {
             .get(&DataKey::Paused)
             .unwrap_or(false);
 
-        let tvl_cap = env
-            .storage()
-            .instance()
-            .get(&DataKey::TvLCap)
-            .unwrap_or(DEFAULT_TVL_CAP);
+        let tvl_cap = Self::read_tvl_cap(&env, DEFAULT_TVL_CAP);
 
         let total_assets = Self::get_total_assets_internal(&env);
         let total_shares = Self::get_total_shares_internal(&env);
 
         let idle_assets = {
-            let usdc: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+            let usdc = Self::require_usdc_token(&env);
             token::Client::new(&env, &usdc).balance(&env.current_contract_address())
         };
 
@@ -9634,7 +9596,7 @@ impl NeuroWealthVault {
     /// None.
     pub fn get_usdc_token(env: Env) -> Address {
         Self::require_initialized(&env);
-        env.storage().instance().get(&DataKey::UsdcToken).unwrap()
+        Self::require_usdc_token(&env)
     }
 
     /// Returns the current protocol where funds are deployed.
@@ -9840,7 +9802,7 @@ impl NeuroWealthVault {
     /// ```
     pub fn get_idle_balance(env: Env) -> i128 {
         Self::require_initialized(&env);
-        let usdc: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc = Self::require_usdc_token(&env);
         token::Client::new(&env, &usdc).balance(&env.current_contract_address())
     }
 
@@ -9948,7 +9910,7 @@ impl NeuroWealthVault {
     /// ```
     pub fn get_asset_breakdown(env: Env) -> (i128, i128) {
         Self::require_initialized(&env);
-        let usdc: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc = Self::require_usdc_token(&env);
         let idle = token::Client::new(&env, &usdc).balance(&env.current_contract_address());
         let protocol: Symbol = env
             .storage()
@@ -9981,7 +9943,7 @@ impl NeuroWealthVault {
             .instance()
             .set(&DataKeyExt::QueueConfig, &config);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_QUEUE_CONFIG_UPDATED,),
             QueueConfigUpdatedEvent {
@@ -11138,22 +11100,49 @@ impl NeuroWealthVault {
         );
     }
 
-    /// Loads the configured owner without trapping on malformed storage.
+    /// Reads the configured owner, returning a typed initialization error if absent.
     #[inline]
-    fn require_owner(env: &Env) -> Address {
+    fn read_owner_config(env: &Env) -> Result<Address, VaultError> {
         env.storage()
             .instance()
             .get(&DataKey::Owner)
-            .unwrap_or_else(|| panic_with_error!(env, VaultError::NotInitialized))
+            .ok_or(VaultError::NotInitialized)
     }
 
-    /// Loads the configured USDC token without trapping on malformed storage.
+    /// Reads the configured agent, returning a typed initialization error if absent.
     #[inline]
-    fn require_usdc_token(env: &Env) -> Address {
+    fn read_agent_config(env: &Env) -> Result<Address, VaultError> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Agent)
+            .ok_or(VaultError::NotInitialized)
+    }
+
+    /// Reads the configured USDC token, returning a typed initialization error if absent.
+    #[inline]
+    fn read_usdc_token_config(env: &Env) -> Result<Address, VaultError> {
         env.storage()
             .instance()
             .get(&DataKey::UsdcToken)
-            .unwrap_or_else(|| panic_with_error!(env, VaultError::NotInitialized))
+            .ok_or(VaultError::NotInitialized)
+    }
+
+    #[inline]
+    fn require_owner(env: &Env) -> Address {
+        Self::read_owner_config(env)
+            .unwrap_or_else(|_| panic_with_error!(env, VaultError::NotInitialized))
+    }
+
+    #[inline]
+    fn require_agent(env: &Env) -> Address {
+        Self::read_agent_config(env)
+            .unwrap_or_else(|_| panic_with_error!(env, VaultError::NotInitialized))
+    }
+
+    #[inline]
+    fn require_usdc_token(env: &Env) -> Address {
+        Self::read_usdc_token_config(env)
+            .unwrap_or_else(|_| panic_with_error!(env, VaultError::NotInitialized))
     }
 
     /// Validates that the caller is the contract owner.
@@ -11204,7 +11193,7 @@ impl NeuroWealthVault {
     fn require_is_agent(env: &Env, caller: &Address) {
         Self::require_initialized(env);
 
-        let agent: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
+        let agent = Self::require_agent(env);
         let standby: Option<Address> = env.storage().instance().get(&DataKeyExt::StandbyAgent);
 
         let is_agent = *caller == agent;
@@ -11280,6 +11269,32 @@ impl NeuroWealthVault {
             .unwrap_or(DEFAULT_APPROVAL_TTL)
     }
 
+    #[inline]
+    fn read_tvl_cap(env: &Env, missing_value: i128) -> i128 {
+        env.storage()
+            .instance()
+            .get(&DataKey::TvLCap)
+            .unwrap_or(missing_value)
+    }
+
+    #[inline]
+    fn write_tvl_cap(env: &Env, cap: i128) {
+        env.storage().instance().set(&DataKey::TvLCap, &cap);
+    }
+
+    #[inline]
+    fn read_user_deposit_cap(env: &Env, missing_value: i128) -> i128 {
+        env.storage()
+            .instance()
+            .get(&DataKey::UserDepositCap)
+            .unwrap_or(missing_value)
+    }
+
+    #[inline]
+    fn write_user_deposit_cap(env: &Env, cap: i128) {
+        env.storage().instance().set(&DataKey::UserDepositCap, &cap);
+    }
+
     /// Announces the approval window that the just-persisted TTL creates
     /// (Issue #847).
     ///
@@ -11323,11 +11338,7 @@ impl NeuroWealthVault {
     /// - If user's new asset value (current assets + deposit amount) would exceed the cap
     #[inline]
     fn require_within_deposit_cap(env: &Env, user: &Address, amount: i128) {
-        let cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::UserDepositCap)
-            .unwrap_or(0_i128);
+        let cap = Self::read_user_deposit_cap(env, 0_i128);
         if cap > 0 {
             let user_shares = Self::read_shares(env, user);
             let user_usdc = Self::convert_to_assets_internal(env, user_shares);
@@ -11350,11 +11361,7 @@ impl NeuroWealthVault {
     /// - If total assets plus the new deposit would exceed the TVL cap
     #[inline]
     fn require_within_tvl_cap(env: &Env, amount: i128) {
-        let cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TvLCap)
-            .unwrap_or(0_i128);
+        let cap = Self::read_tvl_cap(env, 0_i128);
         if cap > 0 {
             let total = Self::get_total_assets_internal(env);
             let new_total = total
@@ -11686,7 +11693,7 @@ impl NeuroWealthVault {
             .instance()
             .get(&DataKey::CurrentProtocol)
             .unwrap_or(symbol_short!("none"));
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         let token_client = token::Client::new(env, &usdc_token);
         let vault_address = env.current_contract_address();
         let vault_balance = token_client.balance(&vault_address);
@@ -11978,7 +11985,7 @@ impl NeuroWealthVault {
             .get(&DataKey::BlendPool)
             .unwrap_or_else(|| panic_with_error!(env, VaultError::BlendPoolNotConfigured));
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         require_configured_vault_asset(env, &usdc_token);
         let vault_address = env.current_contract_address();
         let approval_ledger = env
@@ -12109,7 +12116,7 @@ impl NeuroWealthVault {
             .get(&DataKey::BlendPool)
             .unwrap_or_else(|| panic_with_error!(env, VaultError::BlendPoolNotConfigured));
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         require_configured_vault_asset(env, &usdc_token);
         let vault_address = env.current_contract_address();
 
@@ -12191,7 +12198,7 @@ impl NeuroWealthVault {
             .get(&DataKey::DexPool)
             .unwrap_or_else(|| panic_with_error!(env, VaultError::DexPoolNotConfigured));
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         require_configured_vault_asset(env, &usdc_token);
         let vault_address = env.current_contract_address();
         let approval_ledger = env
@@ -12318,7 +12325,7 @@ impl NeuroWealthVault {
             .get(&DataKey::DexPool)
             .unwrap_or_else(|| panic_with_error!(env, VaultError::DexPoolNotConfigured));
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         require_configured_vault_asset(env, &usdc_token);
         let vault_address = env.current_contract_address();
 
@@ -12433,8 +12440,7 @@ impl NeuroWealthVault {
         if protocol == &symbol_short!("blend") {
             let pool_address: Option<Address> = env.storage().instance().get(&DataKey::BlendPool);
             if let Some(pool) = pool_address {
-                let usdc_token: Address =
-                    env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+                let usdc_token = Self::require_usdc_token(env);
                 let vault_address = env.current_contract_address();
                 BlendPoolClient::get_balance(env, &pool, &usdc_token, &vault_address)
             } else {
@@ -12443,8 +12449,7 @@ impl NeuroWealthVault {
         } else if protocol == &symbol_short!("dex") {
             let pool_address: Option<Address> = env.storage().instance().get(&DataKey::DexPool);
             if let Some(pool) = pool_address {
-                let usdc_token: Address =
-                    env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+                let usdc_token = Self::require_usdc_token(env);
                 let vault_address = env.current_contract_address();
                 DexPoolClient::get_balance(env, &pool, &usdc_token, &vault_address)
             } else {
