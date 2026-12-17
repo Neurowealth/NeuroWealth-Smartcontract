@@ -233,7 +233,10 @@ ngrok http 3000           # expose the webhook
 
 In the Twilio console (Messaging → WhatsApp sandbox or sender), set **"When a
 message comes in"** to `https://<ngrok-host>/api/whatsapp/webhook`, method
-`POST`, and set `TWILIO_WEBHOOK_URL` to that same URL. `GET /health` returns `{"status":"ok"}` for liveness checks.
+`POST`, and set `TWILIO_WEBHOOK_URL` to that same URL. If status callbacks are
+enabled, set the status callback URL to `https://<ngrok-host>/api/whatsapp/status`
+and set `TWILIO_STATUS_CALLBACK_URL` to that exact URL so `X-Twilio-Signature`
+verification matches behind proxies or tunnels. `GET /health` returns `{"status":"ok"}` for liveness checks.
 
 ## Custodial key custody and rotation (#944)
 

@@ -22,6 +22,7 @@ import {
   TransactionRecord
 } from '@/lib/database';
 import { sanitizeErrorMessage } from '@/lib/errorSanitizer';
+import { logger } from '@/lib/logger';
 
 function weekOverWeekPercent(data: ChartDataPoint[]): number | null {
   if (data.length < 2) return null;
@@ -87,7 +88,7 @@ export default function DashboardPage() {
       setTransactions(txs);
     } catch (err) {
       if (signal?.aborted) return;
-      console.error('Failed to load dashboard data:', err);
+      logger.error('Failed to load dashboard data:', err);
       setError(sanitizeErrorMessage(err));
     } finally {
       if (!signal?.aborted) {

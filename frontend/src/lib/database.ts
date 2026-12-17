@@ -2,6 +2,7 @@ import { supabase } from "./supabase";
 import { server } from "./stellar";
 import { rpc, scValToNative } from "@stellar/stellar-sdk";
 import { getBrowserTestHarness } from "./browserTestHarness";
+import { logger } from "./logger";
 
 export interface EarningsSummary {
   today: number;
@@ -302,7 +303,7 @@ async function getRecentTransactionsFromRpc(
 
     return records.reverse().slice(0, 10);
   } catch (error) {
-    console.warn("Failed to fetch fallback transactions from RPC", error);
+    logger.warn("Failed to fetch fallback transactions from RPC", error);
     return [];
   }
 }

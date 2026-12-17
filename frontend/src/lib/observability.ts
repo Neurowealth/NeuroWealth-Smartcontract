@@ -6,6 +6,7 @@
  */
 
 import { getSanitizedErrorInfo, redactSensitiveData } from './errorSanitizer';
+import { logger } from './logger';
 
 export interface ObservabilityPayload {
   timestamp: string;
@@ -83,7 +84,10 @@ export function reportErrorToObservability(
 
   // 3. Fallback safe console log
   if (process.env.NODE_ENV !== 'production' || process.env.NEXT_PUBLIC_DEBUG_ERRORS === 'true') {
-    console.error(`[Observability:${surface}] ${payload.title} — ${payload.message}`, payload.digest ? `(digest: ${payload.digest})` : '');
+    logger.error(
+      `[Observability:${surface}] ${payload.title} — ${payload.message}`,
+      payload.digest ? `(digest: ${payload.digest})` : ''
+    );
   }
 
   return payload;

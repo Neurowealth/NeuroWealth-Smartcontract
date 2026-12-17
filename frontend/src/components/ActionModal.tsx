@@ -20,6 +20,7 @@ import {
 import { getExplorerNetworkSegment } from "@/lib/stellar";
 import { getBrowserTestHarness } from "@/lib/browserTestHarness";
 import { reportErrorToObservability } from "@/lib/observability";
+import { logger } from "@/lib/logger";
 import { useTranslations } from "next-intl";
 import {
   rpc,
@@ -319,7 +320,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
       }
     } catch (err) {
       if (!isCurrentRequest()) return;
-      console.error("Transaction execution failed:", err);
+      logger.error("Transaction execution failed:", err);
       setTxError({ kind: "unknown", message: t("transactionFailed") });
       canRetry = !submissionStarted;
     } finally {
