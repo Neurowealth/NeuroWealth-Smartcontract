@@ -377,7 +377,8 @@ License exceptions follow the same PR-based process but additionally require leg
 ## Coding Standards
 
 - **Error Messages**: All error messages must follow the [Error Message Style Guide](ERROR_STYLE_GUIDE.md).
-- **Linting & Code Style**: Follow the [Shared Linting Baseline](docs/LINTING.md) across all Node.js and TypeScript packages (`frontend`, `agent`, `whatsapp`, `packages/vault-ui`).
+- **Linting & Formatting Standard**: Follow the [Shared Linting Baseline](docs/LINTING.md) across all Node.js and TypeScript packages (`frontend`, `agent`, `whatsapp`, `packages/admin-panel`, `packages/vault-ui`). Rust formatting (`cargo fmt --all -- --check`) is enforced in CI; global Prettier enforcement for JS/TS is intentionally omitted as a blocking CI check, with `.editorconfig`, `.prettierrc.json`, and `.prettierignore` provided as the baseline for edits.
+- **Scripts Index**: See [`scripts/README.md`](scripts/README.md) for script categories and mainnet safety warnings before running operational scripts.
 - **Architecture**: Ensure changes align with the project [Architecture Documentation](ARCHITECTURE.md).
 - **Events**: Every state change should emit a corresponding event as defined in [EVENTS.md](EVENTS.md).
 - **Safety**: Always use `checked_*` arithmetic operations for financial calculations.
