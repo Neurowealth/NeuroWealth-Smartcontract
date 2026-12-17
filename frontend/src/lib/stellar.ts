@@ -9,6 +9,7 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { getBrowserTestHarness } from "./browserTestHarness";
+import { logger } from "./logger";
 import { signWithFreighter, classifyWalletError } from "./freighter";
 import {
   EMPTY_VAULT_STATE,
@@ -148,7 +149,7 @@ export async function fetchVaultState(
       }),
     };
   } catch (err) {
-    console.warn("Failed to fetch vault state from Soroban RPC:", err);
+    logger.warn("Failed to fetch vault state from Soroban RPC:", err);
     return {
       ok: false,
       error:

@@ -5,6 +5,7 @@ import {
   getNetworkDetails
 } from '@stellar/freighter-api';
 import { getBrowserTestHarness } from './browserTestHarness';
+import { logger } from './logger';
 
 export interface FreighterWalletState {
   isConnected: boolean;
@@ -90,7 +91,7 @@ export async function connectFreighterWallet(): Promise<string | null> {
     const key = await getFreighterPublicKey();
     return key || null;
   } catch (err: unknown) {
-    console.error('Failed to connect Freighter wallet:', err);
+    logger.error('Failed to connect Freighter wallet:', err);
     return null;
   }
 
@@ -157,7 +158,7 @@ export async function signWithFreighter(xdr: string, networkPassphrase?: string)
       : await signFreighterTx(xdr, { networkPassphrase: requiredPassphrase });
     return signedXdr;
   } catch (err) {
-    console.error('Wallet signing failed:', err);
+    logger.error('Wallet signing failed:', err);
     const kind = classifyWalletError(err);
     const message = err instanceof Error ? err.message : 'Failed to sign transaction with Freighter.';
     throw new WalletSigningError(kind, message);
