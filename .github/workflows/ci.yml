@@ -165,7 +165,7 @@ jobs:
           - name: "Bridge Typecheck & Tests"
             step: "bridge-check"
             working_directory: "packages/bridge"
-          - name: "Monitoring Typecheck & Tests"
+          - name: "Monitoring Typecheck, Lint & Tests"
             step: "monitoring-check"
             working_directory: "packages/monitoring"
           - name: "Admin Panel Lint & Build"
@@ -292,6 +292,7 @@ jobs:
               (cd ../vault-client && npm ci && npm run build)
               npm ci
               npm run typecheck
+              npm run lint
               npm test
               ;;
             admin-panel-check)

@@ -44,6 +44,30 @@ retried with an explicit reason, which is recorded with the new attempt.
 
 ---
 
+## Docker Compose
+
+`docker-compose.yml` runs the agent together with a local Postgres service, so
+`DATABASE_URL=postgres://postgres:postgres@postgres:5432/neurowealth` resolves
+out of the box:
+
+```bash
+docker compose up --build
+```
+
+The `postgres` service waits on a `pg_isready` healthcheck before the agent
+starts, and data persists in the `pgdata` volume. The agent creates the
+`agent_state` table itself on boot. Features that read the app schema
+(`user_strategies`, `rebalances`, …) expect the Supabase migrations under
+`supabase/migrations/` — those rely on Supabase's `auth` schema, so point
+`DATABASE_URL` at a Supabase/Postgres instance that already has them applied,
+or apply an equivalent schema to the compose database manually.
+
+To use an external database instead, remove/override the `DATABASE_URL` env
+var (e.g. via a `.env` file or `docker compose` override) and the `postgres`
+service can be dropped.
+
+---
+
 ## Key Modules
 
 - **Yield Comparison Engine** (`src/yieldComparison.ts`): Aggregates real-time and historical (7d/30d/90d) APYs, calculating risk-adjusted return ratios (Sharpe-like metric) and enforcing the 0.5% minimum improvement threshold.
