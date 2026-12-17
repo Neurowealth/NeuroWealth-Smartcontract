@@ -7,6 +7,9 @@ import { handleWhatsAppWebhook } from "./webhook";
 import { handleDeliveryStatusCallback } from "./statusWebhook";
 import { verifyTwilioSignature } from "./twilioSignature";
 import { purgeExpiredState } from "./stateManager";
+import { createLogger } from "./logger";
+
+const logger = createLogger("server");
 
 const app = express();
 const PORT =
@@ -53,9 +56,9 @@ app.post(
 const purgeTimer = setInterval(
   () => {
     purgeExpiredState().catch((error: unknown) => {
-      console.error(
-        "Failed to purge expired WhatsApp state:",
-        error instanceof Error ? error.message : error,
+      logger.error(
+        { err: error instanceof Error ? error.message : String(error) },
+        "Failed to purge expired WhatsApp state",
       );
     });
   },
@@ -64,6 +67,8 @@ const purgeTimer = setInterval(
 purgeTimer.unref();
 
 app.listen(PORT, () => {
-  console.log(`🚀 NeuroWealth WhatsApp Bot Handler running on port ${PORT}`);
-  console.log(`Webhook URL: http://localhost:${PORT}/api/whatsapp/webhook`);
+  logger.info(
+    { port: PORT, webhookPath: "/api/whatsapp/webhook" },
+    "NeuroWealth WhatsApp Bot Handler listening",
+  );
 });

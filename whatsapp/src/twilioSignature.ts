@@ -1,5 +1,8 @@
 import { NextFunction, Request, RequestHandler, Response } from 'express';
 import twilio from 'twilio';
+import { createLogger } from './logger';
+
+const logger = createLogger('twilio-signature');
 
 export interface TwilioSignatureOptions {
   /** Twilio account auth token used to compute the HMAC. */
@@ -42,9 +45,9 @@ export function verifyTwilioSignature(
   const bypass = skipValidation === true && nodeEnv !== 'production';
 
   if (bypass) {
-    console.warn('⚠️ Twilio signature validation is DISABLED (TWILIO_SKIP_SIGNATURE_VALIDATION=true). Never use this in production.');
+    logger.warn('Twilio signature validation is DISABLED (TWILIO_SKIP_SIGNATURE_VALIDATION=true). Never use this in production.');
   } else if (authToken === undefined || authToken === '') {
-    console.error('TWILIO_AUTH_TOKEN is not set; all WhatsApp webhook requests will be rejected.');
+    logger.error('TWILIO_AUTH_TOKEN is not set; all WhatsApp webhook requests will be rejected.');
   }
 
   return (req: Request, res: Response, next: NextFunction): void => {
