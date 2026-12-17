@@ -9,5 +9,6 @@ CREATE TABLE IF NOT EXISTS whatsapp_wallets (
 
 ALTER TABLE whatsapp_wallets ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS whatsapp_wallets_service_role_all ON whatsapp_wallets;
 CREATE POLICY whatsapp_wallets_service_role_all ON whatsapp_wallets
     AS PERMISSIVE FOR ALL TO service_role USING (true) WITH CHECK (true);
