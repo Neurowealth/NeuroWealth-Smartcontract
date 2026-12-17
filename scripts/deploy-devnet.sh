@@ -316,6 +316,7 @@ main() {
   # Check if already deployed
   if [[ -f "$CONTRACT_ADDRESSES" && "$force" != "true" ]]; then
     log "Contracts already deployed. Use --force to redeploy."
+    # shellcheck source=/dev/null
     source "$CONTRACT_ADDRESSES"
     show_summary "$VAULT_CONTRACT_ID" "$USDC_TOKEN_ADDRESS" "$DEPLOYER_ADDRESS"
     exit 0

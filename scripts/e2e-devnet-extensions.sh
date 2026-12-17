@@ -11,7 +11,6 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONTRACT_ID="${CONTRACT_ID:?Set CONTRACT_ID to the deployed vault contract}"
 ADMIN_SECRET="${ADMIN_SECRET:?Set ADMIN_SECRET}"
 NETWORK="${NETWORK:-testnet}"
