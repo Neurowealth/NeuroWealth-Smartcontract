@@ -1014,3 +1014,18 @@ jobs:
         run: bash scripts/check_arithmetic.sh
 
       # Summary is written to the GitHub Actions step summary by the script.
+
+  shell-script-lint:
+    name: Shell script lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Install ShellCheck
+        run: sudo apt-get update && sudo apt-get install --yes shellcheck
+
+      - name: Lint operational scripts
+        run: shellcheck --severity=warning --shell=bash scripts/*.sh
