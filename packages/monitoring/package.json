@@ -1,5 +1,6 @@
 {
   "name": "@neurowealth/monitoring",
+  "license": "MIT",
   "version": "1.0.0",
   "description": "On-chain monitoring and alerting system for NeuroWealth Vault",
   "main": "dist/index.js",

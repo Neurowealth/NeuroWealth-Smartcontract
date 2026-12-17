@@ -1,5 +1,6 @@
 {
   "name": "@neurowealth/bridge",
+  "license": "MIT",
   "version": "1.0.0",
   "description": "Cross-chain bridging via Axelar (Stellar ↔ Ethereum)",
   "main": "dist/index.js",

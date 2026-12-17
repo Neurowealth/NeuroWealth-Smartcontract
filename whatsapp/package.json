@@ -1,5 +1,6 @@
 {
   "name": "neurowealth-whatsapp",
+  "license": "MIT",
   "version": "1.0.0",
   "description": "WhatsApp Bot Handler with OTP verification for NeuroWealth",
   "main": "dist/index.js",

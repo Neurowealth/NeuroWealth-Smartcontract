@@ -635,3 +635,13 @@ guidance.
 
 
 --
+
+
+## License
+
+NeuroWealth is released under the [MIT License](LICENSE). Every component in
+this repository (the Soroban contracts in `neurowealth-vault/`, the `agent/`,
+`whatsapp/` and `frontend/` services, and the `packages/*` libraries) is
+covered by it, and each package manifest (`Cargo.toml` / `package.json`)
+declares `MIT` accordingly. By contributing, you agree that your contributions
+are licensed under the same terms.

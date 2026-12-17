@@ -1,5 +1,6 @@
 {
   "name": "@neurowealth/vault-client",
+  "license": "MIT",
   "version": "1.0.0",
   "description": "Auto-generated typed bindings for the NeuroWealth Vault Soroban contract",
   "main": "dist/index.js",

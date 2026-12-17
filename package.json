@@ -1,5 +1,6 @@
 {
   "name": "neurowealth-smartcontract",
+  "license": "MIT",
   "private": true,
   "workspaces": [
     "packages/*"
