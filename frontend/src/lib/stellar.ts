@@ -24,27 +24,31 @@ export type VaultStateResult =
   | { ok: true; state: VaultState }
   | { ok: false; error: string };
 
-function requirePublicEnv(name: string, value: string | undefined): string {
-  if (!value) {
-    throw new Error(
-      `${name} must be set; refusing to use an unsafe vault contract default`,
-    );
-  }
-  return value;
+const REQUIRED_PUBLIC_ENV = [
+  "NEXT_PUBLIC_SOROBAN_RPC_URL",
+  "NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE",
+  "NEXT_PUBLIC_VAULT_CONTRACT_ID",
+] as const;
+
+const publicEnv = {
+  NEXT_PUBLIC_SOROBAN_RPC_URL: process.env.NEXT_PUBLIC_SOROBAN_RPC_URL,
+  NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE:
+    process.env.NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE,
+  NEXT_PUBLIC_VAULT_CONTRACT_ID: process.env.NEXT_PUBLIC_VAULT_CONTRACT_ID,
+};
+const missingPublicEnv = REQUIRED_PUBLIC_ENV.filter((name) => !publicEnv[name]);
+
+if (missingPublicEnv.length > 0) {
+  throw new Error(
+    `Missing required frontend configuration: ${missingPublicEnv.join(", ")}. ` +
+      "Set these variables in frontend/.env.local or in the deployment environment.",
+  );
 }
 
-const RPC_URL = requirePublicEnv(
-  "NEXT_PUBLIC_SOROBAN_RPC_URL",
-  process.env.NEXT_PUBLIC_SOROBAN_RPC_URL,
-);
-const NETWORK_PASSPHRASE = requirePublicEnv(
-  "NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE",
-  process.env.NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE,
-);
-const VAULT_CONTRACT_ID = requirePublicEnv(
-  "NEXT_PUBLIC_VAULT_CONTRACT_ID",
-  process.env.NEXT_PUBLIC_VAULT_CONTRACT_ID,
-);
+const RPC_URL = publicEnv.NEXT_PUBLIC_SOROBAN_RPC_URL!;
+const NETWORK_PASSPHRASE =
+  publicEnv.NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE!;
+const VAULT_CONTRACT_ID = publicEnv.NEXT_PUBLIC_VAULT_CONTRACT_ID!;
 
 export const server = new rpc.Server(RPC_URL, {
   allowHttp: process.env.NEXT_PUBLIC_E2E_TESTS === "true",

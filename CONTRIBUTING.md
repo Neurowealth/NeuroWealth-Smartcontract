@@ -26,6 +26,10 @@ If you're new to the project, a great place to start is our [good first issues](
 
 We use standardized issue templates to ensure that bug reports and feature requests contain all the necessary information for the team to respond effectively.
 
+### Security Reports
+
+Use only [GitHub Private Vulnerability Reporting](https://github.com/Neurowealth/NeuroWealth-Smartcontract/security/advisories/new) for vulnerability disclosures. Do not include vulnerability details in public issues or pull requests. See [SECURITY.md](SECURITY.md) for reporting instructions and the unavailable-channel fallback.
+
 ### Bug Reports
 
 Use the [bug report template](/.github/ISSUE_TEMPLATE/bug_report.md) when:
@@ -305,6 +309,10 @@ Our CI pipeline (defined in `.github/workflows/ci.yml`) runs on every push and p
 6. **Fuzz Tests** *(conditional)*: PRs that modify files under `neurowealth-vault/contracts/vault/src/` automatically trigger the `deposit_withdraw_sequence` fuzz target with short bounds (`-runs=1000 -max_total_time=120`). The same target runs with extended bounds on the weekly schedule. See [Running Fuzz Tests](#running-fuzz-tests) for local reproduction steps.
 7. **Kani proofs**: `cargo kani -p share-math` must pass. See [`docs/FORMAL_VERIFICATION.md`](docs/FORMAL_VERIFICATION.md) and `./scripts/run-kani-proofs.sh`.
 8. **Vault UI tests**: `packages/vault-ui` `npm test` (axe-core WCAG 2.1 AA + notification unit tests).
+
+### GitHub Actions SHA Rotation
+
+Third-party and first-party Actions in workflows must be pinned to a full commit SHA. Dependabot checks `.github/workflows` weekly and opens update pull requests. Review the upstream release and changelog, verify the SHA belongs to the intended action version, and run the affected workflow checks before merging. Do not replace SHA pins with movable version tags. Apply security fixes promptly; periodically review pinned actions even if Dependabot has not opened a PR.
 
 ### Public Function Auth Gate
 

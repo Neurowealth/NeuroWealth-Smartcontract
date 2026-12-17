@@ -6,7 +6,7 @@
 Public disclosure puts users and funds at risk and may disqualify a report from any
 bug bounty programme.
 
-Report vulnerabilities privately through GitHub Private Vulnerability Reporting:
+The **only supported reporting channel** is GitHub Private Vulnerability Reporting:
 
 1. Open the repository's **Security** tab.
 2. Choose **Report a vulnerability**, or go directly to
@@ -14,7 +14,7 @@ Report vulnerabilities privately through GitHub Private Vulnerability Reporting:
 3. Include the affected contract/function, impact, reproduction steps or a proof of
    concept, and your preferred contact details.
 
-The legacy `security@neurowealth.io` address is **not monitored and must not be used**.
+The legacy `security@neurowealth.io` address is **not monitored and must not be used**. Do not use public issues, pull requests, or any other channel to disclose vulnerability details.
 
 If the "Report a vulnerability" button is missing or the form is unreachable, Private
 Vulnerability Reporting is not enabled on the repository. Please open an issue that says
