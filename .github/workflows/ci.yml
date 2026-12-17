@@ -699,14 +699,16 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
-      # Runs the script's initialization path so undefined helper functions
-      # (e.g. calling `log_section` when only `section` exists) fail CI
-      # instead of silently aborting the mainnet verification runbook.
       - name: Smoke-test verify-mainnet-deployment.sh initialization
         run: |
           set -euo pipefail
           bash -n scripts/verify-mainnet-deployment.sh
           bash scripts/verify-mainnet-deployment.sh --help
+          set +e
+          bash scripts/verify-mainnet-deployment.sh >/dev/null 2>&1
+          result=$?
+          set -e
+          test "$result" -eq 2
 
   changes:
     name: Detect changes
