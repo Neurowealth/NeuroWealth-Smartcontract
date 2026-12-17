@@ -176,7 +176,7 @@ jobs:
           - name: "Agent Typecheck, Lint & Tests"
             step: "agent-check"
             working_directory: "agent"
-          - name: "WhatsApp Typecheck & Tests"
+          - name: "WhatsApp Typecheck, Lint & Tests"
             step: "whatsapp-check"
             working_directory: "whatsapp"
           - name: "Bridge Typecheck & Tests"
@@ -293,6 +293,8 @@ jobs:
             whatsapp-check)
               (cd ../packages/vault-client && npm ci && npm run build)
               npm ci
+              npx tsc --noEmit
+              npm run lint
               npm test
               ;;
             bridge-check)
