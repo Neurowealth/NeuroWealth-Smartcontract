@@ -2908,7 +2908,7 @@ impl NeuroWealthVault {
         // Count only a fully validated operation, before any token transfer.
         Self::enforce_user_rate_limit(&env, &user, RATE_LIMIT_DEPOSIT);
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
 
         let total: i128 = env
             .storage()
@@ -3284,7 +3284,7 @@ impl NeuroWealthVault {
         user.require_auth();
         Self::require_not_paused(&env);
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         let total_entries = entries.len();
         Self::require_batch_size(&env, total_entries);
 
@@ -3759,7 +3759,7 @@ impl NeuroWealthVault {
         let token_client = token::Client::new(&env, &config.token_address);
         let mut actual_to_return = assets_to_return;
 
-        let configured_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let configured_token = Self::require_usdc_token(&env);
         if config.token_address == configured_token
             && (current_protocol == symbol_short!("blend")
                 || current_protocol == symbol_short!("dex")
@@ -3966,7 +3966,7 @@ impl NeuroWealthVault {
         // wallet a second time (the funds already moved vault-to-vault on
         // the line above; `user` never personally held them). See
         // `receive_migration`'s doc comment for the full explanation.
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         let token_client = token::Client::new(&env, &usdc_token);
         let source_vault = env.current_contract_address();
         token_client.transfer(&source_vault, &migration_target, &assets_to_transfer);
@@ -4282,7 +4282,7 @@ impl NeuroWealthVault {
 
         Self::require_positive_amount(&env, amount);
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         let token_client = token::Client::new(&env, &usdc_token);
         let vault_balance = token_client.balance(&env.current_contract_address());
         let from_idle = vault_balance >= amount;
@@ -4439,7 +4439,7 @@ impl NeuroWealthVault {
                 panic_with_error!(&env, VaultError::BlendPoolNotConfigured);
             }
 
-            let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+            let usdc_token = Self::require_usdc_token(&env);
             let token_client = token::Client::new(&env, &usdc_token);
             let vault_balance = token_client.balance(&env.current_contract_address());
 
@@ -4484,7 +4484,7 @@ impl NeuroWealthVault {
                 panic_with_error!(&env, VaultError::DexPoolNotConfigured);
             }
 
-            let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+            let usdc_token = Self::require_usdc_token(&env);
             let token_client = token::Client::new(&env, &usdc_token);
             let vault_balance = token_client.balance(&env.current_contract_address());
 
@@ -4979,7 +4979,7 @@ impl NeuroWealthVault {
 
         let (old_blend_bps, old_dex_bps) = Self::read_allocation(&env);
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         let token_client = token::Client::new(&env, &usdc_token);
 
         let idle = token_client.balance(&env.current_contract_address());
@@ -11138,6 +11138,24 @@ impl NeuroWealthVault {
         );
     }
 
+    /// Loads the configured owner without trapping on malformed storage.
+    #[inline]
+    fn require_owner(env: &Env) -> Address {
+        env.storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .unwrap_or_else(|| panic_with_error!(env, VaultError::NotInitialized))
+    }
+
+    /// Loads the configured USDC token without trapping on malformed storage.
+    #[inline]
+    fn require_usdc_token(env: &Env) -> Address {
+        env.storage()
+            .instance()
+            .get(&DataKey::UsdcToken)
+            .unwrap_or_else(|| panic_with_error!(env, VaultError::NotInitialized))
+    }
+
     /// Validates that the caller is the contract owner.
     ///
     /// # Panics
@@ -11145,7 +11163,7 @@ impl NeuroWealthVault {
     #[inline]
     fn require_is_owner(env: &Env) {
         Self::require_initialized(env);
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(env);
         owner.require_auth();
     }
 
