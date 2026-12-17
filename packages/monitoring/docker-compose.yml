@@ -1,8 +1,9 @@
 version: "3.8"
 
 services:
-  # src/run.ts serves /health on PORT (default 3000) and handles
+  # src/run.ts serves /health on PORT (default 3001) and handles
   # SIGINT/SIGTERM for graceful shutdown, so the container stops cleanly.
+  # Grafana is exposed on host port 3002 (internal 3000) to avoid conflicts.
   neurowealth-monitor:
     build:
       # Repo-root context is required: @neurowealth/vault-client is a
@@ -10,12 +11,14 @@ services:
       context: ../..
       dockerfile: packages/monitoring/Dockerfile
     container_name: neurowealth-monitor
+    ports:
+      - "${MONITOR_PORT:-3001}:${PORT:-3001}"
     environment:
       VAULT_CONTRACT_ID: ${VAULT_CONTRACT_ID}
       SOROBAN_RPC_URL: ${SOROBAN_RPC_URL:-https://soroban.stellar.org}
       SOROBAN_NETWORK_PASSPHRASE: ${SOROBAN_NETWORK_PASSPHRASE:-Public Global Stellar Network ; Stellar Development Foundation}
       POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-30}
-      PORT: ${PORT:-3000}
+      PORT: ${PORT:-3001}
       SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-10000}
       TVL_DROP_PERCENTAGE: ${TVL_DROP_PERCENTAGE:-20}
       WITHDRAWAL_SPIKE_FACTOR: ${WITHDRAWAL_SPIKE_FACTOR:-3}
@@ -55,7 +58,7 @@ services:
     image: grafana/grafana:latest
     container_name: neurowealth-grafana
     ports:
-      - "3000:3000"
+      - "${GRAFANA_PORT:-3002}:3000"
     environment:
       GF_SECURITY_ADMIN_PASSWORD: admin
       GF_USERS_ALLOW_SIGN_UP: "false"
