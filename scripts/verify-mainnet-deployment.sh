@@ -27,6 +27,7 @@
 #   BLEND_POOL_ADDRESS            Expected Blend pool address
 #
 # Optional:
+#   STELLAR_SOURCE                 CLI identity or secret used for contract calls
 #   DEX_POOL_ADDRESS              Expected DEX pool address
 #   MAINNET_NETWORK_PASSPHRASE    Network passphrase (default: mainnet)
 #   MAINNET_RPC_URL               RPC URL (default: mainnet)
@@ -41,6 +42,15 @@
 
 set -euo pipefail
 
+show_help() {
+  sed -n '2,/^# ===/p' "$0" | sed 's/^# *//' | sed '/^===/d'
+}
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  show_help
+  exit 0
+fi
+
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
@@ -50,6 +60,7 @@ SOROBAN_RPC_URL="${SOROBAN_RPC_URL:-https://soroban.stellar.org}"
 
 RUN_PAUSE_DRILL="${RUN_PAUSE_DRILL:-false}"
 RUN_TEST_DEPOSIT="${RUN_TEST_DEPOSIT:-false}"
+STELLAR_SOURCE="${STELLAR_SOURCE:-${AGENT_SECRET_KEY:-}}"
 
 # Colors
 RED='\033[0;31m'
@@ -81,7 +92,7 @@ contract_call() {
   
   stellar contract invoke \
     --id "$VAULT_CONTRACT_ID" \
-    --source "$AGENT_ADDRESS" \
+    --source "$STELLAR_SOURCE" \
     --network "$SOROBAN_NETWORK_PASSPHRASE" \
     --rpc-url "$SOROBAN_RPC_URL" \
     -- \

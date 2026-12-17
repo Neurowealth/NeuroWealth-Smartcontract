@@ -23,7 +23,7 @@ Traditional savings accounts offer near-zero interest. Traditional DeFi is too c
 | 📈 Auto-Rebalancing | Agent shifts funds to best opportunities automatically |
 | 🔐 Non-Custodial | Your funds live in non-custodial Soroban smart contracts |
 | ⚡ Instant Withdrawals | No lock-ups, no penalties, withdraw anytime |
-| 📱 WhatsApp Ready | Full functionality through WhatsApp chat interface |
+| 📱 WhatsApp Bot | Configured onboarding, OTP, portfolio, deposit, and withdrawal commands through WhatsApp |
 | 🌍 Global Access | No geographic restrictions, no bank account required |
 | 🛡️ Security First | Soroban contracts protected by strict CEI ordering and access controls |
 
@@ -64,6 +64,10 @@ Stellar SDK: @stellar/stellar-sdk
 AI: OpenAI intent parsing in `agent/`. The WhatsApp bot uses a keyword/regex parser. Claude is not integrated
 Database: PostgreSQL / Supabase for user position tracking
 Scheduling: In-memory priority queue with gas awareness (RebalanceScheduler)
+
+The WhatsApp service is an optional, separately configured integration. It requires
+the Twilio, Supabase, vault-client, and encryption settings documented in
+`docs/WHATSAPP_BOT.md`; it does not expose every web-dashboard capability.
 
 ### Frontend
 
@@ -608,7 +612,7 @@ Webhook: Same server as agent, or a separate serverless function
 
 
 ## Contributing
-Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md) for details on our code of conduct, development setup, and the process for submitting pull requests.
+Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md) and [Code of Conduct](CODE_OF_CONDUCT.md) for details on community standards, development setup, and the process for submitting pull requests.
 
 ### Quick Start for Contributors
 1. **Fork the repo**, then:

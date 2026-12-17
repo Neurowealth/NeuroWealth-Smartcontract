@@ -9,7 +9,7 @@ PostgreSQL / Supabase schema for tracking user positions, transaction history, y
 The schema is maintained through versioned migration files:
 - `20260728000000_init_neurowealth_schema.sql` — Core tables, indexes, RLS policies, and audit triggers
 - `20260923000000_agent_state.sql` — Agent key/value state table
-- `20260924000000_whatsapp_wallets.sql` — WhatsApp wallet storage
+- `20260924000001_whatsapp_wallets.sql` — WhatsApp wallet storage
 
 ### Creating New Migrations
 

@@ -2,6 +2,11 @@
   "name": "neurowealth-smartcontract",
   "license": "MIT",
   "private": true,
+  "description": "NeuroWealth: AI-managed DeFi yield vault on Stellar Soroban (contracts, agent, WhatsApp bot, dashboard)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neurowealth/NeuroWealth-Smartcontract.git"
+  },
   "workspaces": [
     "packages/*"
   ],

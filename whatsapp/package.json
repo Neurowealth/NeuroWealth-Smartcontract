@@ -2,6 +2,12 @@
   "name": "neurowealth-whatsapp",
   "license": "MIT",
   "version": "1.0.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neurowealth/NeuroWealth-Smartcontract.git",
+    "directory": "whatsapp"
+  },
   "description": "WhatsApp Bot Handler with OTP verification for NeuroWealth",
   "main": "dist/index.js",
   "scripts": {

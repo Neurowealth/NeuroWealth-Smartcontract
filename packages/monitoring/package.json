@@ -2,6 +2,12 @@
   "name": "@neurowealth/monitoring",
   "license": "MIT",
   "version": "1.0.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neurowealth/NeuroWealth-Smartcontract.git",
+    "directory": "packages/monitoring"
+  },
   "description": "On-chain monitoring and alerting system for NeuroWealth Vault",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

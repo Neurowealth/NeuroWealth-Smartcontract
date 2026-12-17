@@ -2,6 +2,12 @@
   "name": "@neurowealth/admin-panel",
   "license": "MIT",
   "version": "1.0.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neurowealth/NeuroWealth-Smartcontract.git",
+    "directory": "packages/admin-panel"
+  },
   "description": "Admin dashboard for NeuroWealth Vault - owner operations and contract management",
   "scripts": {
     "dev": "next dev",
