@@ -2,10 +2,17 @@
   "name": "@neurowealth/vault-ui",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Neurowealth/NeuroWealth-Smartcontract.git",
     "directory": "packages/vault-ui"
+  },
+  "homepage": "https://github.com/Neurowealth/NeuroWealth-Smartcontract#readme",
+  "bugs": {
+    "url": "https://github.com/Neurowealth/NeuroWealth-Smartcontract/issues"
   },
   "description": "NeuroWealth Vault frontend components: DepositWithdrawModal and EarningsHistoryPage",
   "main": "src/index.ts",
