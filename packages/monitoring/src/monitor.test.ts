@@ -4,6 +4,9 @@
 
 import { VaultMonitor } from "./monitor";
 import { MonitoringConfig, HealthMetrics } from "./types";
+import { MetricsCollector } from "./metrics-collector";
+import { AlertEngine } from "./alert-engine";
+import { AlertDispatcher } from "./alert-dispatcher";
 
 // Mock the MetricsCollector
 jest.mock("./metrics-collector", () => ({
@@ -43,7 +46,6 @@ describe("VaultMonitor", () => {
   let mockMetrics: HealthMetrics;
 
   const getMetricsCollectorInstance = () => {
-    const { MetricsCollector } = require("./metrics-collector");
     return (MetricsCollector as jest.Mock).mock.instances[0];
   };
 
@@ -100,7 +102,6 @@ describe("VaultMonitor", () => {
 
   describe("start", () => {
     it("should initialize monitoring system", async () => {
-      const { MetricsCollector } = require("./metrics-collector");
       const metricsCollectorInstance = getMetricsCollectorInstance();
 
       if (metricsCollectorInstance) {
@@ -113,7 +114,6 @@ describe("VaultMonitor", () => {
     });
 
     it("should set up polling interval", async () => {
-      const { MetricsCollector } = require("./metrics-collector");
       const metricsCollectorInstance = getMetricsCollectorInstance();
 
       if (metricsCollectorInstance) {
@@ -126,7 +126,6 @@ describe("VaultMonitor", () => {
     });
 
     it("should perform initial collection", async () => {
-      const { MetricsCollector } = require("./metrics-collector");
       const metricsCollectorInstance = getMetricsCollectorInstance();
 
       if (metricsCollectorInstance) {
@@ -218,7 +217,6 @@ describe("VaultMonitor", () => {
 
   describe("Anomaly Detection Integration", () => {
     it("should detect anomalies on each collection", async () => {
-      const { AlertEngine } = require("./alert-engine");
       const metricsCollectorInstance = getMetricsCollectorInstance();
       const alertEngineInstance = (AlertEngine as jest.Mock).mock.instances[0];
 
@@ -231,8 +229,6 @@ describe("VaultMonitor", () => {
     });
 
     it("should dispatch alerts when anomalies detected", async () => {
-      const { AlertEngine } = require("./alert-engine");
-      const { AlertDispatcher } = require("./alert-dispatcher");
       const metricsCollectorInstance = getMetricsCollectorInstance();
       const alertEngineInstance = (AlertEngine as jest.Mock).mock.instances[0];
       const alertDispatcherInstance = (AlertDispatcher as jest.Mock).mock.instances[0];

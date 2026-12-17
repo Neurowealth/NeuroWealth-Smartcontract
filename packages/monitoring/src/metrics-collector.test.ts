@@ -3,7 +3,7 @@
  */
 
 import { MetricsCollector } from "./metrics-collector";
-import { MonitoringConfig, HealthMetrics } from "./types";
+import { MonitoringConfig } from "./types";
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 const mockVaultClient = {
