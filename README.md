@@ -180,11 +180,15 @@ Install package workspace dependencies and run their tests from the repository r
 ```bash
 npm ci
 npm test
+npm run typecheck
+npm run lint
 ```
 
-`npm test` runs tests across `packages/*`; admin-panel currently reports an
-explicit no-tests-yet gate. For `agent/`, `frontend/`, and `whatsapp/`, install
-dependencies and run tests from the respective directory.
+`npm test` (`npm run test:packages`) builds `@neurowealth/vault-client` and runs
+tests across `packages/*`; admin-panel currently reports an explicit no-tests-yet
+gate. Root shortcuts are also available for standalone packages once their
+dependencies are installed (`npm run test:frontend`, `npm run test:agent`,
+`npm run test:whatsapp`, `npm run lint`, and `npm run typecheck`).
 
 ## Getting Started
 ### Prerequisites

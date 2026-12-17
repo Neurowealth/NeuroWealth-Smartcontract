@@ -168,8 +168,8 @@ at startup.
 | `ENCRYPTION_KEY` | **yes in any shared or prod environment** | insecure built-in string | Secret used to derive the AES-256-GCM key for custodial secrets. Use ≥ 32 random bytes. Rotating it makes existing encrypted secrets undecryptable. |
 | `PHONE_HASH_SALT` | **yes in any shared or prod environment** | insecure built-in string | Salt for SHA-256 phone hashing. Changing it orphans every existing session and wallet. |
 | `TWILIO_AUTH_TOKEN` | **yes** | — | Verifies the `X-Twilio-Signature` header on every webhook request (`src/twilioSignature.ts`). If unset, every webhook request is rejected with `500`. |
-| `TWILIO_ACCOUNT_SID` | **yes for OTP delivery** | — | Twilio account used by `src/otpDelivery.ts` to send verification SMS. |
-| `TWILIO_SMS_FROM` | **yes for OTP delivery** | — | Twilio phone number with SMS capability, in E.164 format. |
+| `TWILIO_ACCOUNT_SID` | **yes for OTP delivery** | — | Twilio account used by `src/smsService.ts` and `src/otpDelivery.ts` to send verification SMS. |
+| `TWILIO_SMS_FROM` | **yes for OTP delivery** | — | Canonical Twilio SMS sender number in E.164 format (`TWILIO_SMS_FROM_NUMBER` accepted only as deprecated fallback). |
 | `ENCRYPTION_KEY` | **yes** | — (boot fails if unset) | Current key-encryption key (KEK) that wraps the per-wallet data keys. ≥ 32 chars, `openssl rand -hex 32`. Rotate with the runbook below, never by simply replacing it. |
 | `ENCRYPTION_KEY_VERSION` | no | `1` | Label stored with every wrapped data key. Bump it whenever `ENCRYPTION_KEY` changes. |
 | `ENCRYPTION_KEY_RETIRED` | during a rotation | empty | `version=key,version=key` of previous KEKs, needed until `npm run rotate-keys` has finished. |

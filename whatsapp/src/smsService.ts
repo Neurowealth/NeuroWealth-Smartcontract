@@ -1,5 +1,6 @@
 import twilio from "twilio";
 import { createLogger } from "./logger";
+import { resolveSmsSenderNumber } from "./smsConfig";
 
 const logger = createLogger("sms");
 
@@ -12,7 +13,7 @@ export const smsClient = {
   async send(toNumber: string, body: string): Promise<string> {
     const accountSid = process.env.TWILIO_ACCOUNT_SID;
     const authToken = process.env.TWILIO_AUTH_TOKEN;
-    const from = process.env.TWILIO_SMS_FROM_NUMBER;
+    const from = resolveSmsSenderNumber();
 
     if (
       accountSid === undefined || accountSid === '' ||
@@ -20,7 +21,7 @@ export const smsClient = {
       from === undefined || from === ''
     ) {
       throw new Error(
-        "Twilio SMS is not configured (TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_SMS_FROM_NUMBER)",
+        "Twilio SMS is not configured (TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_SMS_FROM)",
       );
     }
 
