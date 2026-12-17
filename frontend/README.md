@@ -18,8 +18,15 @@ Next.js 15 Web Application with Tailwind CSS, `@stellar/stellar-sdk`, `@stellar/
 ## Setup & Running
 ```bash
 npm install
+cp .env.example .env.local   # then set NEXT_PUBLIC_VAULT_CONTRACT_ID
 npm run dev
 ```
+
+[`.env.example`](.env.example) documents every `NEXT_PUBLIC_*` variable the app
+reads. `NEXT_PUBLIC_SOROBAN_RPC_URL`, `NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE`
+and `NEXT_PUBLIC_VAULT_CONTRACT_ID` are required: the app refuses to start
+without them. Everything else is optional. These values are inlined into the
+browser bundle, so never put a secret in them.
 
 Open [http://localhost:3000](http://localhost:3000) to view the application.
 
