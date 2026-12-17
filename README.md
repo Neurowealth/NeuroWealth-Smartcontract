@@ -2,7 +2,7 @@ NeuroWealth 💰
 
 AI-Powered DeFi Yield Platform on Stellar
 
-NeuroWealth is an autonomous AI investment agent that automatically manages and grows your crypto assets on the Stellar blockchain. Deposit once, let the AI find the best yield opportunities across Stellar's DeFi ecosystem — and withdraw anytime with no lock-ups.
+NeuroWealth is an autonomous AI investment agent that automatically manages and grows your crypto assets on the Stellar blockchain. Deposit once, let the AI find the best yield opportunities across Stellar's DeFi ecosystem — and withdraw whenever you choose. Withdrawals are processed immediately when the vault has sufficient liquidity; when liquidity is constrained, requests are placed in a FIFO withdrawal queue and fulfilled as funds become available. Share locking is optional and opt-in.
 
 ## Overview
 Traditional savings accounts offer near-zero interest. Traditional DeFi is too complex for most users. NeuroWealth bridges the gap with a simple chat interface on the web, powered by an AI agent that autonomously deploys your funds into the highest-yielding, safest opportunities on Stellar.
@@ -22,7 +22,7 @@ Traditional savings accounts offer near-zero interest. Traditional DeFi is too c
 | 💬 Natural Language | Chat to deposit, withdraw, and check balances |
 | 📈 Auto-Rebalancing | Agent shifts funds to best opportunities automatically |
 | 🔐 Non-Custodial | Your funds live in non-custodial Soroban smart contracts |
-| ⚡ Instant Withdrawals | No lock-ups, no penalties, withdraw anytime |
+| ⚡ Flexible Withdrawals | Withdrawals are immediate when the vault has sufficient liquidity; when liquidity is constrained, requests enter a FIFO withdrawal queue and are fulfilled as funds become available. Share locking is optional and opt-in (`lock_shares` / `unlock_shares`, 30/90/180-day locks) |
 | 📱 WhatsApp Bot | Configured onboarding, OTP, portfolio, deposit, and withdrawal commands through WhatsApp |
 | 🌍 Global Access | No geographic restrictions, no bank account required |
 | 🛡️ Security First | Soroban contracts protected by strict CEI ordering and access controls |
@@ -33,7 +33,9 @@ Traditional savings accounts offer near-zero interest. Traditional DeFi is too c
 3. Contract emits a deposit event
 4. AI agent detects the event and deploys funds to best protocol (e.g. Blend)
 5. Yield accumulates 24/7 — agent rebalances hourly if better opportunities exist
-6. User requests withdrawal anytime — agent pulls funds and sends back in seconds
+6. User requests a withdrawal — if the vault has sufficient liquidity, funds are returned immediately; if liquidity is constrained, the request is queued in a FIFO withdrawal queue and fulfilled as funds become available. Users may optionally lock shares (`lock_shares` / `unlock_shares`) for 30, 90, or 180 days
+
+> **Withdrawal behavior:** See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the withdrawal queue and share-locking design, [`docs/PARTIAL_WITHDRAWAL_BEHAVIOR.md`](docs/PARTIAL_WITHDRAWAL_BEHAVIOR.md) for partial-withdrawal semantics, and `lock_shares` / `unlock_shares` in [`neurowealth-vault/contracts/vault/src/lib.rs`](neurowealth-vault/contracts/vault/src/lib.rs) for the optional lock feature.
 
 ## Three Investment Strategies
 
@@ -239,7 +241,8 @@ See [`scripts/README-E2E.md`](scripts/README-E2E.md) for end-to-end devnet valid
 
 | Document | Purpose |
 |----------|---------|
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Storage layout, share accounting math, asset flow diagrams |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Storage layout, share accounting math, asset flow diagrams, withdrawal queue and share-locking design |
+| [`docs/PARTIAL_WITHDRAWAL_BEHAVIOR.md`](docs/PARTIAL_WITHDRAWAL_BEHAVIOR.md) | Partial-withdrawal semantics and liquidity-constrained queue behavior |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Development setup, CI requirements, PR process |
 | [`scripts/README-E2E.md`](scripts/README-E2E.md) | End-to-end devnet test guide |
 | [`SECURITY.md`](SECURITY.md) | Trust model, threat analysis, pause-semantics matrix, and owner-compromise runbook |
@@ -270,8 +273,10 @@ The core Soroban vault contract handles all on-chain fund management.
 | :--- | :--- | :--- |
 | `initialize` | Deployer (once) | Authorize via deployer signature and set **separate** owner and agent addresses plus the USDC token |
 | `deposit` | Any verified user | Deposit USDC into the vault |
-| `withdraw` | User (their own funds) | Withdraw USDC back to wallet |
-| `withdraw_all` | User (their own funds) | Withdraw all USDC by burning all shares |
+| `withdraw` | User (their own funds) | Withdraw USDC back to wallet (immediate when liquid; otherwise queued in the FIFO withdrawal queue) |
+| `withdraw_all` | User (their own funds) | Withdraw all USDC by burning all shares (subject to the same liquidity/queue behavior) |
+| `lock_shares` | User (their own shares) | Optionally lock shares for 30, 90, or 180 days; locked shares cannot be withdrawn until the lock expires |
+| `unlock_shares` | User (their own shares) | Release shares after the lock period has elapsed |
 | `rebalance` | AI Agent only | Move funds between yield strategies (`protocol`, `expected_apy`, `min_out`; supported: `blend`, `dex`, `none`) |
 | `harvest` | AI Agent only | Withdraw accrued yield from `CurrentProtocol` and re-supply it with `min_out` slippage protection |
 | `set_blend_pool` | Owner only | Configure the Blend lending pool address |

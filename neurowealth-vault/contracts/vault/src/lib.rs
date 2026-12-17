@@ -5257,7 +5257,10 @@ impl NeuroWealthVault {
     pub fn pause(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner = Self::require_owner(&env);
+        let stored_owner = match Self::try_get_owner(&env) {
+            Ok(owner) => owner,
+            Err(err) => panic_with_error!(&env, err),
+        };
         Self::require(&env, owner == stored_owner, VaultError::OnlyOwnerCanPause);
 
         let already_paused: bool = env
@@ -5301,7 +5304,10 @@ impl NeuroWealthVault {
     pub fn unpause(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner = Self::require_owner(&env);
+        let stored_owner = match Self::try_get_owner(&env) {
+            Ok(owner) => owner,
+            Err(err) => panic_with_error!(&env, err),
+        };
         Self::require(&env, owner == stored_owner, VaultError::OnlyOwnerCanUnpause);
 
         let paused: bool = env
@@ -5357,7 +5363,10 @@ impl NeuroWealthVault {
     pub fn emergency_pause(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner = Self::require_owner(&env);
+        let stored_owner = match Self::try_get_owner(&env) {
+            Ok(owner) => owner,
+            Err(err) => panic_with_error!(&env, err),
+        };
         Self::require(
             &env,
             owner == stored_owner,
@@ -5386,7 +5395,10 @@ impl NeuroWealthVault {
     pub fn reset_circuit_breaker(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner = Self::require_owner(&env);
+        let stored_owner = match Self::try_get_owner(&env) {
+            Ok(owner) => owner,
+            Err(err) => panic_with_error!(&env, err),
+        };
         Self::require(&env, owner == stored_owner, VaultError::OnlyOwnerCanUnpause);
         Self::write_consecutive_failures(&env, 0);
         env.storage().instance().set(&DataKey::Paused, &false);
@@ -5442,7 +5454,10 @@ impl NeuroWealthVault {
         // Owner-gated (not agent-gated).
         let owner = Self::require_owner(&env);
         owner.require_auth();
-        let stored_owner = Self::require_owner(&env);
+        let stored_owner = match Self::try_get_owner(&env) {
+            Ok(owner) => owner,
+            Err(err) => panic_with_error!(&env, err),
+        };
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         if min_out < 0 || (min_out > i128::from(Self::BPS_DENOMINATOR)) {
@@ -5536,7 +5551,10 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         owner.require_auth();
 
-        let stored_owner = Self::require_owner(&env);
+        let stored_owner = match Self::try_get_owner(&env) {
+            Ok(owner) => owner,
+            Err(err) => panic_with_error!(&env, err),
+        };
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         Self::require(
@@ -5588,7 +5606,10 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         owner.require_auth();
 
-        let stored_owner = Self::require_owner(&env);
+        let stored_owner = match Self::try_get_owner(&env) {
+            Ok(owner) => owner,
+            Err(err) => panic_with_error!(&env, err),
+        };
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         let pending: Option<(Address, u32)> = env
@@ -5644,7 +5665,10 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         owner.require_auth();
 
-        let stored_owner = Self::require_owner(&env);
+        let stored_owner = match Self::try_get_owner(&env) {
+            Ok(owner) => owner,
+            Err(err) => panic_with_error!(&env, err),
+        };
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         let pending: Option<(Address, u32)> = env
@@ -5711,7 +5735,10 @@ impl NeuroWealthVault {
             .instance()
             .set(&DataKey::MigrationState, &(target, paused));
 
-        let owner = Self::require_owner(&env);
+        let owner = match Self::try_get_owner(&env) {
+            Ok(owner) => owner,
+            Err(err) => panic_with_error!(&env, err),
+        };
         env.events().publish(
             (TOPIC_MIGRATION_PAUSED,),
             MigrationPausedEvent { paused, owner },
@@ -12198,7 +12225,7 @@ impl NeuroWealthVault {
             .get(&DataKey::DexPool)
             .unwrap_or_else(|| panic_with_error!(env, VaultError::DexPoolNotConfigured));
 
-        let usdc_token = Self::require_usdc_token(&env);
+        let usdc_token = Self::require_usdc_token(env);
         require_configured_vault_asset(env, &usdc_token);
         let vault_address = env.current_contract_address();
         let approval_ledger = env
@@ -12325,7 +12352,7 @@ impl NeuroWealthVault {
             .get(&DataKey::DexPool)
             .unwrap_or_else(|| panic_with_error!(env, VaultError::DexPoolNotConfigured));
 
-        let usdc_token = Self::require_usdc_token(&env);
+        let usdc_token = Self::require_usdc_token(env);
         require_configured_vault_asset(env, &usdc_token);
         let vault_address = env.current_contract_address();
 
@@ -12440,7 +12467,10 @@ impl NeuroWealthVault {
         if protocol == &symbol_short!("blend") {
             let pool_address: Option<Address> = env.storage().instance().get(&DataKey::BlendPool);
             if let Some(pool) = pool_address {
-                let usdc_token = Self::require_usdc_token(env);
+                let usdc_token = match Self::try_get_usdc_token(env) {
+                    Ok(token) => token,
+                    Err(err) => panic_with_error!(env, err),
+                };
                 let vault_address = env.current_contract_address();
                 BlendPoolClient::get_balance(env, &pool, &usdc_token, &vault_address)
             } else {
@@ -12449,7 +12479,10 @@ impl NeuroWealthVault {
         } else if protocol == &symbol_short!("dex") {
             let pool_address: Option<Address> = env.storage().instance().get(&DataKey::DexPool);
             if let Some(pool) = pool_address {
-                let usdc_token = Self::require_usdc_token(env);
+                let usdc_token = match Self::try_get_usdc_token(env) {
+                    Ok(token) => token,
+                    Err(err) => panic_with_error!(env, err),
+                };
                 let vault_address = env.current_contract_address();
                 DexPoolClient::get_balance(env, &pool, &usdc_token, &vault_address)
             } else {
@@ -12485,6 +12518,29 @@ impl NeuroWealthVault {
             .instance()
             .get(&DataKey::AllocationBps)
             .unwrap_or((0, 0))
+    }
+
+    /// Typed accessor for the required `UsdcToken` instance-storage key.
+    ///
+    /// Returns [`VaultError::NotInitialized`] instead of trapping when the key
+    /// is missing (e.g. a misconfigured or partially migrated contract), so
+    /// callers surface a diagnosable contract error rather than an opaque host
+    /// panic (#1217).
+    fn try_get_usdc_token(env: &Env) -> Result<Address, VaultError> {
+        env.storage()
+            .instance()
+            .get(&DataKey::UsdcToken)
+            .ok_or(VaultError::NotInitialized)
+    }
+
+    /// Typed accessor for the required `Owner` instance-storage key.
+    ///
+    /// Returns [`VaultError::NotInitialized`] when the key is missing (#1217).
+    fn try_get_owner(env: &Env) -> Result<Address, VaultError> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(VaultError::NotInitialized)
     }
 
     /// Validates that a `(blend_bps, dex_bps)` pair is a legal allocation.
@@ -12547,6 +12603,12 @@ impl NeuroWealthVault {
 
     /// Splits `total` across the two venues by basis points, giving any
     /// rounding remainder to Blend so the parts never exceed `total`.
+    ///
+    /// `total` is a non-negative vault balance and the bps values are validated
+    /// to be `<= BPS_DENOMINATOR`, so the products cannot overflow `i128` and
+    /// the denominator is a non-zero constant. Any violation is a genuine
+    /// invariant break and traps with a descriptive message rather than
+    /// silently mis-allocating funds.
     fn split_by_bps(total: i128, blend_bps: u32, dex_bps: u32) -> (i128, i128) {
         if total <= 0 {
             return (0, 0);
@@ -12554,14 +12616,14 @@ impl NeuroWealthVault {
         let denom = i128::from(Self::BPS_DENOMINATOR);
         let blend = total
             .checked_mul(i128::from(blend_bps))
-            .expect("vault: allocation overflow")
+            .expect("vault: allocation overflow (invariant: total * bps must fit i128)")
             .checked_div(denom)
-            .expect("vault: allocation division failed");
+            .expect("vault: allocation division failed (invariant: BPS_DENOMINATOR != 0)");
         let dex = total
             .checked_mul(i128::from(dex_bps))
-            .expect("vault: allocation overflow")
+            .expect("vault: allocation overflow (invariant: total * bps must fit i128)")
             .checked_div(denom)
-            .expect("vault: allocation division failed");
+            .expect("vault: allocation division failed (invariant: BPS_DENOMINATOR != 0)");
         (blend, dex)
     }
 
@@ -12587,14 +12649,16 @@ impl NeuroWealthVault {
 
         // Proportional shares; the remainder after integer division is taken
         // from whichever venue still has room, so we never under-pull.
+        // `total > 0` is checked above and `target <= total`, so these
+        // operations cannot fail unless an invariant is broken.
         let mut from_blend = target
             .checked_mul(blend_bal)
-            .expect("vault: proportional withdrawal overflow")
+            .expect("vault: proportional withdrawal overflow (invariant: target * balance must fit i128)")
             .checked_div(total)
-            .expect("vault: proportional withdrawal division failed");
+            .expect("vault: proportional withdrawal division failed (invariant: total > 0)");
         let mut from_dex = target
             .checked_sub(from_blend)
-            .expect("vault: proportional withdrawal underflow");
+            .expect("vault: proportional withdrawal underflow (invariant: from_blend <= target)");
 
         // Never ask a venue for more than it holds; spill the excess over.
         if from_dex > dex_bal {
