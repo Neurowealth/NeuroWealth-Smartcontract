@@ -19,6 +19,7 @@ import {
 } from "@/lib/freighter";
 import { getExplorerNetworkSegment } from "@/lib/stellar";
 import { getBrowserTestHarness } from "@/lib/browserTestHarness";
+import { reportErrorToObservability } from "@/lib/observability";
 import { useTranslations } from "next-intl";
 import {
   rpc,
@@ -297,7 +298,13 @@ export const ActionModal: React.FC<ActionModalProps> = ({
         canRetry = true;
       }
     } catch (err) {
-      console.error("Transaction execution failed:", err);
+      // Route through the sanitized observability path instead of dumping the
+      // raw error object (RPC payloads, XDR, stack traces) to the browser console.
+      reportErrorToObservability(err, {
+        surface: "action-modal",
+        action: actionType,
+        submissionStarted,
+      });
       setTxError({ kind: "unknown", message: t("transactionFailed") });
       canRetry = !submissionStarted;
     } finally {

@@ -3,6 +3,11 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionModal } from './ActionModal';
 import { signWithFreighter, WalletSigningError } from '@/lib/freighter';
+import { reportErrorToObservability } from '@/lib/observability';
+
+vi.mock('@/lib/observability', () => ({
+  reportErrorToObservability: vi.fn(),
+}));
 
 vi.mock('@/lib/freighter', async () => {
   const actual = await vi.importActual<typeof import('@/lib/freighter')>('@/lib/freighter');
@@ -264,6 +269,27 @@ describe('ActionModal', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('Transaction failed. Please try again.');
     });
     expect(screen.getByRole('button', { name: /confirm deposit/i })).toBeEnabled();
+  });
+
+  it('reports unexpected execution failures through observability instead of the console', async () => {
+    const rawError = new Error('RPC failure: secret internal detail');
+    getAccountMock.mockRejectedValue(rawError);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    renderModal('deposit');
+    submit('25');
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Transaction failed. Please try again.');
+    });
+    expect(reportErrorToObservability).toHaveBeenCalledWith(rawError, {
+      surface: 'action-modal',
+      action: 'deposit',
+      submissionStarted: false,
+    });
+    expect(consoleError).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).not.toHaveTextContent('secret internal detail');
+    consoleError.mockRestore();
   });
 
   it('quietly resets without an error or a transaction hash when the user cancels the signature', async () => {
