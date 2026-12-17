@@ -440,7 +440,7 @@ jobs:
 
       - name: Upload optimised WASM artifact
         if: matrix.step == 'build-wasm'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: neurowealth-vault-wasm
           path: ${{ env.WASM_FILE }}
@@ -517,7 +517,7 @@ jobs:
 
       - name: Upload browser diagnostics
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: frontend-vault-journey-failure-artifacts
           path: frontend/test-results/
@@ -924,7 +924,7 @@ jobs:
 
       - name: Upload E2E artifacts
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: e2e-devnet-artifacts
           path: scripts/e2e-artifacts/
