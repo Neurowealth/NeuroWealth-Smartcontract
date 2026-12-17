@@ -12,12 +12,17 @@ FROM node:20-alpine AS runner
 
 WORKDIR /app
 
-RUN apk add --no-cache wget
+RUN apk add --no-cache wget \
+  && addgroup -S -g 1001 nodejs \
+  && adduser -S -u 1001 -G nodejs agent
 
-COPY package*.json ./
-RUN npm ci --only=production
+COPY --chown=agent:nodejs package*.json ./
+RUN npm ci --only=production \
+  && chown -R agent:nodejs /app
 
-COPY --from=builder /app/dist ./dist
+COPY --from=builder --chown=agent:nodejs /app/dist ./dist
+
+USER agent
 
 EXPOSE 3001
 
