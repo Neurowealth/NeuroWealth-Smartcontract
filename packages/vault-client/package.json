@@ -9,6 +9,17 @@
     "directory": "packages/vault-client"
   },
   "description": "Auto-generated typed bindings for the NeuroWealth Vault Soroban contract",
+  "homepage": "https://github.com/Neurowealth/NeuroWealth-Smartcontract/tree/main/packages/vault-client#readme",
+  "bugs": {
+    "url": "https://github.com/Neurowealth/NeuroWealth-Smartcontract/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dist/",
+    "README.md"
+  ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
