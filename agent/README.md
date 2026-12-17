@@ -46,11 +46,13 @@ retried with an explicit reason, which is recorded with the new attempt.
 
 ## Docker Compose
 
-`docker-compose.yml` runs the agent together with a local Postgres service, so
-`DATABASE_URL=postgres://postgres:postgres@postgres:5432/neurowealth` resolves
-out of the box:
+`docker-compose.yml` reads `agent/.env` and runs the agent (defaulting to
+`AGENT_EXECUTION_MODE=dry-run`) together with a local Postgres service, so
+copying `.env.example` boots out of the box with minimal edits:
 
 ```bash
+cp .env.example .env
+# Optional: set OPENAI_API_KEYS (or OPENAI_API_KEY) and VAULT_CONTRACT_ID in .env
 docker compose up --build
 ```
 
