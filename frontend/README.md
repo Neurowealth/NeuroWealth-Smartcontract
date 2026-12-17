@@ -45,6 +45,10 @@ Mock data is served only when mock mode is explicitly enabled at build time:
 
 Leave both unset (the default) for any real deployment.
 
+## Pre-commit Hook
+
+`frontend/.husky/pre-commit` is scoped to staged changes under `frontend/` (`git diff --cached --name-only -- frontend/`). Commits touching only other directories return early without running frontend `typecheck`, `lint`, or `test`.
+
 ## Docker
 
 A multi-stage `Dockerfile` builds a slim production image using Next.js

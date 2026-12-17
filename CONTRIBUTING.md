@@ -138,12 +138,17 @@ For the npm package workspaces (`packages/*`), run from the repository root:
 ```bash
 npm ci
 npm test
+npm run typecheck
+npm run lint
 ```
 
-This runs every package workspace test script. The admin panel currently has
-no tests; its test command prints an explicit no-tests-yet gate. The
-`agent/`, `frontend/`, and `whatsapp/` projects are not root npm workspaces, so
-run their tests from their own directories.
+This runs every package workspace test script (`npm run test:packages` aliases
+`npm test`). The admin panel currently has no tests; its test command prints an
+explicit no-tests-yet gate. Root shortcuts also wrap the standalone `agent/`,
+`frontend/`, and `whatsapp/` subprojects (`npm run test:frontend`,
+`npm run test:agent`, `npm run test:whatsapp`, `npm run lint:frontend`,
+`npm run lint:agent`, `npm run lint:whatsapp`, `npm run typecheck:frontend`,
+`npm run typecheck:agent`) after installing dependencies in those directories.
 
 > **Touching share accounting?** If your change lands anywhere under
 > `neurowealth-vault/contracts/vault/src/`, CI also runs the deposit/withdraw
