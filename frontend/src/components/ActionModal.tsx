@@ -85,6 +85,12 @@ export const ActionModal: React.FC<ActionModalProps> = ({
     deposit: null,
     withdraw: null,
   });
+  // Optimistic balance delta currently applied for each action, kept in a ref
+  // so dismissing a pending transaction can roll it back exactly once.
+  const optimisticDeltas = useRef<Record<ActionType, number>>({
+    deposit: 0,
+    withdraw: 0,
+  });
   const [submissions, setSubmissions] = useState<ActionSubmissions>({
     deposit: { phase: "idle", requestId: null },
     withdraw: { phase: "idle", requestId: null },
@@ -186,7 +192,12 @@ export const ActionModal: React.FC<ActionModalProps> = ({
     setTxError(null);
     let canRetry = false;
     let submissionStarted = false;
-    let optimisticBalanceDelta = 0;
+    // A completion only counts while this request is still the active one.
+    // Dismissing a pending transaction clears the active request, so a late
+    // poll result for it (or for an older request) is ignored instead of
+    // re-rendering success or firing downstream updates.
+    const isCurrentRequest = () =>
+      activeSubmissions.current[actionType] === requestId;
 
     try {
       const amountInBaseUnits = BigInt(Math.round(numAmount * 1e7));
@@ -276,19 +287,28 @@ export const ActionModal: React.FC<ActionModalProps> = ({
       // be preserved even while confirmation is still pending, so a later polling
       // step can't relabel a genuine submission as a failure.
       setTxHash(sendResult.hash);
-      optimisticBalanceDelta =
+      const optimisticBalanceDelta =
         actionType === "deposit" ? numAmount : -numAmount;
+      optimisticDeltas.current[actionType] = optimisticBalanceDelta;
       onOptimisticBalanceChange?.(optimisticBalanceDelta);
 
       const confirmation = testHarness
         ? await testHarness.pollTransaction(sendResult.hash)
         : await server!.pollTransaction(sendResult.hash, { attempts: 10 });
 
+      if (!isCurrentRequest()) {
+        // Dismissed while polling. The delta was already rolled back on
+        // dismiss, so this late result changes nothing.
+        return;
+      }
+
       if (confirmation.status === "SUCCESS") {
+        optimisticDeltas.current[actionType] = 0;
         setTxSuccess(true);
         canRetry = true;
         onTransactionConfirmed?.();
       } else if (confirmation.status === "FAILED") {
+        optimisticDeltas.current[actionType] = 0;
         onOptimisticBalanceChange?.(-optimisticBalanceDelta);
         setTxError({
           kind: "submission_failed",
@@ -297,6 +317,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
         canRetry = true;
       }
     } catch (err) {
+      if (!isCurrentRequest()) return;
       console.error("Transaction execution failed:", err);
       setTxError({ kind: "unknown", message: t("transactionFailed") });
       canRetry = !submissionStarted;
@@ -312,6 +333,16 @@ export const ActionModal: React.FC<ActionModalProps> = ({
   };
 
   const handleDismissPending = () => {
+    // Roll back the optimistic balance first, so the dashboard does not keep
+    // showing a balance for a transaction the user dismissed. Clearing the
+    // delta before notifying keeps the rollback to exactly once, and
+    // clearing the active request makes the in-flight poll a no-op when it
+    // eventually returns.
+    const optimisticDelta = optimisticDeltas.current[type];
+    optimisticDeltas.current[type] = 0;
+    if (optimisticDelta !== 0) {
+      onOptimisticBalanceChange?.(-optimisticDelta);
+    }
     activeSubmissions.current[type] = null;
     setSubmissions((current) => ({
       ...current,
