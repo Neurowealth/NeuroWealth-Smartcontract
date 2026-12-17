@@ -44,3 +44,27 @@ Mock data is served only when mock mode is explicitly enabled at build time:
 | `NEXT_PUBLIC_E2E_TESTS=true` | Alias used by the Playwright suite (`playwright.config.ts`). |
 
 Leave both unset (the default) for any real deployment.
+
+## Docker
+
+A multi-stage `Dockerfile` builds a slim production image using Next.js
+`output: 'standalone'` (enabled for image builds via `NEXT_OUTPUT_STANDALONE`;
+local `npm run build && npm start` is unaffected — `next start` does not
+support standalone output). The runtime stage runs as the non-root `nextjs`
+user and serves `server.js` on port 3000.
+
+```bash
+docker build -f frontend/Dockerfile frontend \
+  --build-arg NEXT_PUBLIC_SOROBAN_RPC_URL=https://soroban-testnet.stellar.org \
+  --build-arg NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE="Test SDF Network ; September 2015" \
+  --build-arg NEXT_PUBLIC_VAULT_CONTRACT_ID=<C...>
+
+docker run -p 3000:3000 neurowealth-frontend:latest
+```
+
+`NEXT_PUBLIC_*` variables are inlined into the browser bundle at **build**
+time, so they must be passed as `--build-arg` (they are public config, not
+secrets — see `.env.example`). The three required vars are
+`NEXT_PUBLIC_SOROBAN_RPC_URL`, `NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE` and
+`NEXT_PUBLIC_VAULT_CONTRACT_ID`; the build fails without them. Runtime env
+vars cannot change the bundled values — rebuild the image instead.
