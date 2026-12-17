@@ -133,6 +133,7 @@ import {
   redactErrorMessage,
   retryFailedDelivery,
 } from '../messageDeliveryService';
+import { hashPhoneNumber } from '../cryptoUtils';
 
 let sidCounter = 0;
 function nextSid(): string {
@@ -198,7 +199,9 @@ describe('applyDeliveryStatus', () => {
     const result = await applyDeliveryStatus({ messageSid: sid, status: 'queued', to: 'whatsapp:+15550009999' });
     assert.deepEqual(result, { applied: true, created: true });
     assert.equal(table.get(sid)!.status, 'queued');
-    assert.ok(table.get(sid)!.phone_hash);
+    // PII policy (#1297): only the salted hash may be stored, never the raw number.
+    assert.equal(table.get(sid)!.phone_hash, hashPhoneNumber('whatsapp:+15550009999'));
+    assert.notEqual(table.get(sid)!.phone_hash, 'whatsapp:+15550009999');
   });
 
   test('advances status forward on a later callback', async () => {

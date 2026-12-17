@@ -293,6 +293,34 @@ logs and provider-side rotation; `key_version` then stores the provider's key
 id/version, and `rotate-keys` keeps working unchanged. This is the recommended
 next step for production holding real funds.
 
+## Logging and PII policy (#1297)
+
+All modules log through the shared pino logger (`src/logger.ts`) as structured
+JSON. The policy for personally identifiable information:
+
+- **Phone numbers are never logged raw.** Inbound `From` values and outbound
+  callback `To` values are identified in logs only by `phoneHash`
+  (`hashPhoneNumber`, SHA-256 with `PHONE_HASH_SALT`) or, for delivery
+  callbacks, the Twilio `MessageSid`. The one place a recipient reaches a log
+  line (`messageDeliveryService.ts` missing-SID warning) logs the salted hash,
+  not the number.
+- **Provider error text is redacted before persistence.** Twilio
+  `ErrorMessage` strings pass through `redactErrorMessage`, which strips
+  phone-number-like substrings, before being stored in
+  `whatsapp_message_deliveries.error_reason`.
+- **Recipient numbers at rest are encrypted.** `whatsapp_message_deliveries`
+  stores `to_encrypted`/`to_iv`/`to_tag` (AES-256-GCM under the KEK) alongside
+  `phone_hash`; the raw number is only decrypted in memory for a retry resend.
+- **Request bodies are never logged.** Webhook handlers log bounded field
+  names/reasons and IDs, not `req.body`.
+- **Webhook payload size is capped.** Both parsers in `index.ts` enforce a
+  16kb limit (`WEBHOOK_BODY_LIMIT`); Twilio callbacks are small
+  form-encoded posts, and oversized bodies are rejected with 413 (#1298).
+
+When adding log statements, keep phone numbers, message bodies, OTP codes and
+provider payloads out of log fields; prefer `phoneHash`, `messageSid`, or
+`reqId` correlation IDs.
+
 ## Security notes and known gaps
 
 These gaps are in the current implementation. Close them before the bot handles

@@ -17,8 +17,13 @@ const PORT =
     ? 3000
     : process.env.PORT;
 
-app.use(bodyParser.urlencoded({ extended: false }));
-app.use(bodyParser.json());
+// Twilio webhook callbacks are small application/x-www-form-urlencoded
+// posts (a handful of fields, well under 1kb); 16kb is generous headroom
+// while keeping the payload/DoS surface tight. Oversized bodies get a 413.
+const WEBHOOK_BODY_LIMIT = "16kb";
+
+app.use(bodyParser.urlencoded({ extended: false, limit: WEBHOOK_BODY_LIMIT }));
+app.use(bodyParser.json({ limit: WEBHOOK_BODY_LIMIT }));
 
 // Health check endpoint
 app.get("/health", (req, res) => {
@@ -53,22 +58,30 @@ app.post(
 
 // Sessions and OTPs live in Postgres now, so idle rows are swept instead of
 // being capped in memory. Safe to run on every replica.
-const purgeTimer = setInterval(
-  () => {
-    purgeExpiredState().catch((error: unknown) => {
-      logger.error(
-        { err: error instanceof Error ? error.message : String(error) },
-        "Failed to purge expired WhatsApp state",
-      );
-    });
-  },
-  10 * 60 * 1000,
-);
-purgeTimer.unref();
-
-app.listen(PORT, () => {
-  logger.info(
-    { port: PORT, webhookPath: "/api/whatsapp/webhook" },
-    "NeuroWealth WhatsApp Bot Handler listening",
+export function start(): void {
+  const purgeTimer = setInterval(
+    () => {
+      purgeExpiredState().catch((error: unknown) => {
+        logger.error(
+          { err: error instanceof Error ? error.message : String(error) },
+          "Failed to purge expired WhatsApp state",
+        );
+      });
+    },
+    10 * 60 * 1000,
   );
-});
+  purgeTimer.unref();
+
+  app.listen(PORT, () => {
+    logger.info(
+      { port: PORT, webhookPath: "/api/whatsapp/webhook" },
+      "NeuroWealth WhatsApp Bot Handler listening",
+    );
+  });
+}
+
+export { app };
+
+if (require.main === module) {
+  start();
+}
