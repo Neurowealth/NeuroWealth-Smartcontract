@@ -238,6 +238,17 @@ enabled, set the status callback URL to `https://<ngrok-host>/api/whatsapp/statu
 and set `TWILIO_STATUS_CALLBACK_URL` to that exact URL so `X-Twilio-Signature`
 verification matches behind proxies or tunnels. `GET /health` returns `{"status":"ok"}` for liveness checks.
 
+## Running with Docker
+
+Build the multi-stage production image from the repository root (required so the local `file:../packages/vault-client` dependency is built into the image):
+
+```bash
+docker build -f whatsapp/Dockerfile -t neurowealth-whatsapp .
+docker run --rm --env-file whatsapp/.env -p 3000:3000 neurowealth-whatsapp
+```
+
+The runtime stage runs `node dist/index.js` as a non-root `whatsapp` user with `NODE_ENV=production`, exposes port `3000` (overridable via `PORT`), and probes `GET /health` in its Docker `HEALTHCHECK`. All required production variables enforced by `src/envGuard.ts` must be provided at runtime.
+
 ## Custodial key custody and rotation (#944)
 
 The threat model for custodial keys is in [SECURITY.md](../SECURITY.md#whatsapp-custodial-key-custody-threat-model-issue-944).
