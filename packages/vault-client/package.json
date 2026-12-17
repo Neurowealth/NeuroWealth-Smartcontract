@@ -1,6 +1,13 @@
 {
   "name": "@neurowealth/vault-client",
+  "license": "MIT",
   "version": "1.0.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neurowealth/NeuroWealth-Smartcontract.git",
+    "directory": "packages/vault-client"
+  },
   "description": "Auto-generated typed bindings for the NeuroWealth Vault Soroban contract",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
