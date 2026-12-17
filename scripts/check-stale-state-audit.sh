@@ -33,21 +33,21 @@ VIOLATIONS=0
 
 # Check deposit function: token_client.transfer should not be followed by storage reads
 deposit_block=$(sed -n '/pub fn deposit(/,/^    }/p' "$CONTRACT_FILE")
-if echo "$deposit_block" | grep -A 50 "token_client.transfer" | grep -q "env\.storage()"; then
+if grep -q "env\.storage()" < <(echo "$deposit_block" | grep -A 50 "token_client.transfer"); then
   echo "VIOLATION in deposit(): storage read/access found after token_client.transfer call."
   VIOLATIONS=1
 fi
 
 # Check withdraw function: storage reads for Shares, TotalShares, TotalAssets should precede protocol withdraw
 withdraw_block=$(sed -n '/pub fn withdraw(/,/^    }/p' "$CONTRACT_FILE")
-if echo "$withdraw_block" | grep -A 50 "withdraw_amount_from_protocol" | grep -q "get(&DataKey::Shares"; then
+if grep -q "get(&DataKey::Shares" < <(echo "$withdraw_block" | grep -A 50 "withdraw_amount_from_protocol"); then
   echo "VIOLATION in withdraw(): DataKey::Shares read found after withdraw_amount_from_protocol call."
   VIOLATIONS=1
 fi
 
 # Check update_total_assets function: env.storage().instance().get should not follow token_client.balance calls
 update_block=$(sed -n '/pub fn update_total_assets(/,/^    }/p' "$CONTRACT_FILE")
-if echo "$update_block" | grep -A 50 "token_client\.balance" | grep -q "env\.storage()\.instance()\.get"; then
+if grep -q "env\.storage()\.instance()\.get" < <(echo "$update_block" | grep -A 50 "token_client\.balance"); then
   echo "VIOLATION in update_total_assets(): instance storage get found after balance calls."
   VIOLATIONS=1
 fi

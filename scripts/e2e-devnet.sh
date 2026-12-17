@@ -82,9 +82,9 @@ run_soroban() {
   local description="$1"
   shift
   log "Running: $description"
-  log "  Command: stellar $*"
+  log "  Command: $CLI $*"
   local output
-  if output=$(timeout "$TIMEOUT_SECS" stellar "$@" 2>&1); then
+  if output=$(timeout "$TIMEOUT_SECS" "$CLI" "$@" 2>&1); then
     log "  OK"
     echo "$output"
     return 0
@@ -362,7 +362,7 @@ REINIT_OUTPUT=$(run_soroban "Verify double-init prevention" \
   --salt "$DEPLOY_SALT" 2>&1) && {
   record_fail "initialize_idempotent" "Double-init should have failed but succeeded"
 } || {
-  if echo "$REINIT_OUTPUT" | grep -qi "already initialized\|Already initialized\|Error\|error\|panic\|failed"; then
+  if grep -qi "already initialized\|Already initialized\|Error\|error\|panic\|failed" <<< "$REINIT_OUTPUT"; then
     record_pass "initialize (double-init correctly rejected)"
   else
     record_fail "initialize_idempotent" "Unexpected output: $REINIT_OUTPUT"
@@ -406,7 +406,7 @@ DEPOSIT_OUTPUT=$(run_soroban "Deposit $DEPOSIT_AMOUNT into vault" \
 
 save_artifact "tx_deposit.txt" "$DEPOSIT_OUTPUT"
 
-if ! echo "$DEPOSIT_OUTPUT" | grep -qiE "FAILED|error"; then
+if ! grep -qiE "FAILED|error" <<< "$DEPOSIT_OUTPUT"; then
   record_pass "deposit_basic ($DEPOSIT_AMOUNT)"
 fi
 
@@ -433,7 +433,7 @@ WITHDRAW_OUTPUT=$(run_soroban "Withdraw $WITHDRAW_AMOUNT from vault" \
 
 save_artifact "tx_withdraw.txt" "$WITHDRAW_OUTPUT"
 
-if ! echo "$WITHDRAW_OUTPUT" | grep -qiE "FAILED|error"; then
+if ! grep -qiE "FAILED|error" <<< "$WITHDRAW_OUTPUT"; then
   record_pass "withdraw_basic ($WITHDRAW_AMOUNT)"
 fi
 
@@ -457,7 +457,7 @@ PAUSE_OUTPUT=$(run_soroban "Pause vault" \
 
 save_artifact "tx_pause.txt" "$PAUSE_OUTPUT"
 
-if ! echo "$PAUSE_OUTPUT" | grep -qiE "FAILED|error"; then
+if ! grep -qiE "FAILED|error" <<< "$PAUSE_OUTPUT"; then
   record_pass "pause"
 fi
 
@@ -473,7 +473,7 @@ PAUSED_DEPOSIT_OUTPUT=$(run_soroban "Attempt deposit while paused (should fail)"
   --amount "10000000" 2>&1) && {
   record_fail "pause_blocks_deposit" "Deposit should have failed while paused"
 } || {
-  if echo "$PAUSED_DEPOSIT_OUTPUT" | grep -qi "paused\|Error\|error\|panic"; then
+  if grep -qi "paused\|Error\|error\|panic" <<< "$PAUSED_DEPOSIT_OUTPUT"; then
     record_pass "pause_blocks_deposit"
   else
     record_fail "pause_blocks_deposit" "Unexpected error: $PAUSED_DEPOSIT_OUTPUT"
@@ -496,7 +496,7 @@ UNPAUSE_OUTPUT=$(run_soroban "Unpause vault" \
 
 save_artifact "tx_unpause.txt" "$UNPAUSE_OUTPUT"
 
-if ! echo "$UNPAUSE_OUTPUT" | grep -qiE "FAILED|error"; then
+if ! grep -qiE "FAILED|error" <<< "$UNPAUSE_OUTPUT"; then
   record_pass "unpause"
 fi
 
@@ -515,7 +515,7 @@ POST_UNPAUSE_DEPOSIT=$(run_soroban "Deposit after unpause" \
 
 save_artifact "tx_deposit_after_unpause.txt" "$POST_UNPAUSE_DEPOSIT"
 
-if ! echo "$POST_UNPAUSE_DEPOSIT" | grep -qiE "FAILED|error"; then
+if ! grep -qiE "FAILED|error" <<< "$POST_UNPAUSE_DEPOSIT"; then
   record_pass "deposit_after_unpause"
 fi
 
@@ -543,7 +543,7 @@ REBALANCE_OUTPUT=$(run_soroban "Rebalance to 'none' protocol" \
 
 save_artifact "tx_rebalance.txt" "$REBALANCE_OUTPUT"
 
-if ! echo "$REBALANCE_OUTPUT" | grep -qiE "FAILED|error"; then
+if ! grep -qiE "FAILED|error" <<< "$REBALANCE_OUTPUT"; then
   record_pass "rebalance_none"
 fi
 
@@ -567,7 +567,7 @@ WITHDRAW_ALL_OUTPUT=$(run_soroban "Withdraw all remaining funds" \
 
 save_artifact "tx_withdraw_all.txt" "$WITHDRAW_ALL_OUTPUT"
 
-if ! echo "$WITHDRAW_ALL_OUTPUT" | grep -qiE "FAILED|error"; then
+if ! grep -qiE "FAILED|error" <<< "$WITHDRAW_ALL_OUTPUT"; then
   record_pass "withdraw_all"
 fi
 
@@ -603,7 +603,7 @@ EVENTS_FOUND=0
 EVENTS_MISSING=""
 
 for evt in "${EXPECTED_EVENTS[@]}"; do
-  if echo "$EVENTS_OUTPUT" | grep -qi "$evt"; then
+  if grep -qi "$evt" <<< "$EVENTS_OUTPUT"; then
     EVENTS_FOUND=$((EVENTS_FOUND + 1))
   else
     EVENTS_MISSING+="$evt "
@@ -612,7 +612,7 @@ done
 
 if [[ $EVENTS_FOUND -ge 3 ]]; then
   record_pass "event_verification ($EVENTS_FOUND/${#EXPECTED_EVENTS[@]} events found)"
-elif echo "$EVENTS_OUTPUT" | grep -qi "unavailable\|unsupported\|error"; then
+elif grep -qi "unavailable\|unsupported\|error" <<< "$EVENTS_OUTPUT"; then
   log "Skipping event verification — RPC does not support event queries"
   record_pass "event_verification (skipped — RPC limitation)"
 else
@@ -649,7 +649,7 @@ if [[ "${E2E_TEST_TIMELOCK:-}" == "true" ]]; then
 
   save_artifact "tx_update_agent_propose.txt" "$UPDATE_AGENT_OUTPUT"
 
-  if ! echo "$UPDATE_AGENT_OUTPUT" | grep -qiE "FAILED|error"; then
+  if ! grep -qiE "FAILED|error" <<< "$UPDATE_AGENT_OUTPUT"; then
     record_pass "update_agent_propose"
 
     # Verify agent is unchanged before confirmation
@@ -690,7 +690,7 @@ if [[ "${E2E_TEST_TIMELOCK:-}" == "true" ]]; then
 
     save_artifact "tx_confirm_agent_update.txt" "$CONFIRM_OUTPUT"
 
-    if ! echo "$CONFIRM_OUTPUT" | grep -qiE "FAILED|error"; then
+    if ! grep -qiE "FAILED|error" <<< "$CONFIRM_OUTPUT"; then
       record_pass "confirm_agent_update"
 
       # Verify agent is now updated
@@ -742,7 +742,7 @@ if [[ "${E2E_TEST_TIMELOCK:-}" == "true" ]]; then
 
   save_artifact "tx_schedule_upgrade.txt" "$SCHEDULE_OUTPUT"
 
-  if ! echo "$SCHEDULE_OUTPUT" | grep -qiE "FAILED|error"; then
+  if ! grep -qiE "FAILED|error" <<< "$SCHEDULE_OUTPUT"; then
     record_pass "schedule_upgrade"
     log "Upgrade scheduled. Execution requires waiting for the 24-hour timelock."
     log "To complete the test, run this script again after the timelock expires."
@@ -775,7 +775,7 @@ if [[ "${E2E_TEST_TIMELOCK:-}" == "true" ]]; then
 
       save_artifact "tx_execute_upgrade.txt" "$EXEC_OUTPUT"
 
-      if ! echo "$EXEC_OUTPUT" | grep -qiE "FAILED|error"; then
+      if ! grep -qiE "FAILED|error" <<< "$EXEC_OUTPUT"; then
         record_pass "execute_upgrade"
         log "Upgrade successfully executed."
         rm -f "$ARTIFACTS_DIR/upgrade_timelock_note.txt"
@@ -810,7 +810,7 @@ if [[ "${E2E_TEST_TIMELOCK:-}" == "true" ]]; then
 
       save_artifact "tx_cancel_upgrade.txt" "$CANCEL_OUTPUT"
 
-      if ! echo "$CANCEL_OUTPUT" | grep -qiE "FAILED|error"; then
+      if ! grep -qiE "FAILED|error" <<< "$CANCEL_OUTPUT"; then
         record_pass "cancel_upgrade"
         log "Upgrade successfully cancelled."
         rm -f "$ARTIFACTS_DIR/upgrade_timelock_note.txt"

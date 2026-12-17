@@ -20,9 +20,6 @@ set -euo pipefail
 
 # Contract source directory: take as $1 if given, else default to the vault's src/.
 CONTRACT_SRC="${1:-neurowealth-vault/contracts/vault/src}"
-# Resolve the repo root relative to this script's own location, so the
-# script works regardless of the caller's current working directory.
-REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 # Running tallies used to build the final summary and exit code.
 PASS=0
@@ -47,7 +44,7 @@ echo "1. Checking DataKey::Balance is declared and marked deprecated..."
 if grep -n 'Balance(Address)' "$CONTRACT_SRC/lib.rs" > /dev/null 2>&1; then
   # Look at the 5 lines immediately preceding the variant for a
   # "deprecated" doc-comment marker.
-  if grep -B5 'Balance(Address)' "$CONTRACT_SRC/lib.rs" | grep -qi 'deprecated\|DEPRECATED'; then
+  if grep -qi 'deprecated\|DEPRECATED' < <(grep -B5 'Balance(Address)' "$CONTRACT_SRC/lib.rs"); then
     pass "DataKey::Balance(Address) exists and is documented as deprecated"
   else
     warn "DataKey::Balance(Address) exists but lacks a deprecation comment"
@@ -71,21 +68,21 @@ while IFS= read -r line; do
 
   # Skip if this is the enum definition area (within 5 lines of Balance(Address))
   # We check if the line contains just the variant definition
-  if echo "$CONTENT" | grep -q '^\s*Balance(Address)'; then
+  if grep -q 'Balance(Address)' <<< "$CONTENT"; then
     continue
   fi
   # Skip comments
-  if echo "$CONTENT" | grep -q '^\s*//\|^\s*///\|^\s*\*'; then
+  if grep -q '^\s*//\|^\s*///\|^\s*\*' <<< "$CONTENT"; then
     continue
   fi
   # Skip the doc comment mentioning Balance
-  if echo "$CONTENT" | grep -qi 'Balance.*deprecated\|deprecated.*Balance'; then
+  if grep -qi 'Balance.*deprecated\|deprecated.*Balance' <<< "$CONTENT"; then
     continue
   fi
   # Anything that survives the filters above is a genuine production
   # reference to the deprecated key — print it and count it as a hit.
   echo "  Found: $line"
-  ((PROD_HITS++))
+  PROD_HITS=$((PROD_HITS + 1))
 done < <(grep -rn 'DataKey::Balance' "$CONTRACT_SRC/lib.rs" 2>/dev/null | grep -v 'Balance(Address)' || true)
 
 if [ "$PROD_HITS" -eq 0 ]; then
@@ -105,24 +102,24 @@ while IFS= read -r match; do
   CONTENT=$(echo "$match" | cut -d: -f3-)
 
   # Skip the DataKey enum definition
-  if echo "$CONTENT" | grep -q 'Balance(Address)'; then
+  if grep -q 'Balance(Address)' <<< "$CONTENT"; then
     continue
   fi
   # Skip comments
-  if echo "$CONTENT" | grep -q '^\s*//\|^\s*///\|^\s*\*'; then
+  if grep -q '^\s*//\|^\s*///\|^\s*\*' <<< "$CONTENT"; then
     continue
   fi
 
   # In test/fuzz code, Balance should always be TokenDataKey::Balance, never DataKey::Balance
-  if echo "$CONTENT" | grep -q 'TokenDataKey::Balance'; then
+  if grep -q 'TokenDataKey::Balance' <<< "$CONTENT"; then
     continue  # OK — mock token
   fi
   # If it's a genuine DataKey::Balance (not the mock TokenDataKey variant),
   # flag it for manual review rather than an automatic failure — tests may
   # legitimately reference it for discriminant-stability checks.
-  if echo "$CONTENT" | grep -q 'DataKey::Balance'; then
+  if grep -q 'DataKey::Balance' <<< "$CONTENT"; then
     echo "  ⚠️  $FILE:$LINE_NUM:$CONTENT"
-    ((TEST_FILE_HITS++))
+    TEST_FILE_HITS=$((TEST_FILE_HITS + 1))
   fi
 done < <(grep -rn 'DataKey::Balance\|TokenDataKey::Balance' \
   "$CONTRACT_SRC/tests/" \
