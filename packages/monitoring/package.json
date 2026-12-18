@@ -9,6 +9,9 @@
     "directory": "packages/monitoring"
   },
   "description": "On-chain monitoring and alerting system for NeuroWealth Vault",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {

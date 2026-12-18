@@ -9,6 +9,9 @@
     "directory": "packages/admin-panel"
   },
   "description": "Admin dashboard for NeuroWealth Vault - owner operations and contract management",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
