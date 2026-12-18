@@ -14,7 +14,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint src --ext .ts,.tsx",
-    "test": "node -e \"console.log('No tests yet for admin-panel; CI gate is explicit.')\"",
+    "test": "node --test test/dependencies.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -25,7 +25,6 @@
     "react-dom": "^18.3.1",
     "zustand": "^4.4.0",
     "lucide-react": "^1.57.0",
-    "clsx": "^2.0.0",
     "date-fns": "^2.30.0"
   },
   "devDependencies": {
