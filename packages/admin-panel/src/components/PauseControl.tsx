@@ -44,19 +44,18 @@ export function PauseControl({ client, signer }: PauseControlProps) {
       let hash: string | undefined;
       if (paused) {
         // Unpause
-        const result = await client.unpause(signer, signer.publicKey());
+        const result = await client.unpause(signer as any, signer.publicKey());
         hash = result?.hash;
       } else {
         // Pause
-        const result = await client.pause(signer, signer.publicKey());
+        const result = await client.pause(signer as any, signer.publicKey());
         hash = result?.hash;
       }
 
       if (!hash) {
-        throw new Error("Transaction hash missing");
+        throw new Error("Transaction did not return a hash");
       }
-
-      setTxHash(hash ?? null);
+      setTxHash(hash);
       setPaused(!paused);
       setShowConfirm(false);
 

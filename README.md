@@ -23,7 +23,7 @@ Traditional savings accounts offer near-zero interest. Traditional DeFi is too c
 | 📈 Auto-Rebalancing | Agent shifts funds to best opportunities automatically |
 | 🔐 Non-Custodial | Your funds live in non-custodial Soroban smart contracts |
 | ⚡ Instant Withdrawals | No lock-ups, no penalties, withdraw anytime |
-| 📱 WhatsApp Ready | Full functionality through WhatsApp chat interface |
+| 📱 WhatsApp Bot | Configured onboarding, OTP, portfolio, deposit, and withdrawal commands through WhatsApp |
 | 🌍 Global Access | No geographic restrictions, no bank account required |
 | 🛡️ Security First | Soroban contracts protected by strict CEI ordering and access controls |
 
@@ -63,6 +63,11 @@ Runtime: Node.js
 Stellar SDK: @stellar/stellar-sdk
 AI: OpenAI intent parsing in `agent/`. The WhatsApp bot uses a keyword/regex parser. Claude is not integrated
 Database: PostgreSQL / Supabase for user position tracking
+Scheduling: In-memory priority queue with gas awareness (RebalanceScheduler)
+
+The WhatsApp service is an optional, separately configured integration. It requires
+the Twilio, Supabase, vault-client, and encryption settings documented in
+`docs/WHATSAPP_BOT.md`; it does not expose every web-dashboard capability.
 
 ### Frontend
 
@@ -83,6 +88,11 @@ Price Feeds: Stellar anchor price feeds
 NeuroWealth-Smartcontract/
 ├── package.json                    # npm workspace and aggregate package tests
 ├── agent/                          # AI agent backend (implemented; see agent/README.md)
+├── frontend/                       # Next.js web app (portfolio dashboard; see frontend/README.md)
+├── whatsapp/                       # WhatsApp bot service (see whatsapp/README.md)
+├── db/                             # Database client and types (see db/README.md)
+├── supabase/
+│   └── migrations/                 # Supabase PostgreSQL schema migrations
 ├── neurowealth-vault/              # Soroban smart contracts workspace
 │   ├── Cargo.toml
 │   ├── Cargo.lock
@@ -170,11 +180,15 @@ Install package workspace dependencies and run their tests from the repository r
 ```bash
 npm ci
 npm test
+npm run typecheck
+npm run lint
 ```
 
-`npm test` runs tests across `packages/*`; admin-panel currently reports an
-explicit no-tests-yet gate. For `agent/`, `frontend/`, and `whatsapp/`, install
-dependencies and run tests from the respective directory.
+`npm test` (`npm run test:packages`) builds `@neurowealth/vault-client` and runs
+tests across `packages/*`; admin-panel currently reports an explicit no-tests-yet
+gate. Root shortcuts are also available for standalone packages once their
+dependencies are installed (`npm run test:frontend`, `npm run test:agent`,
+`npm run test:whatsapp`, `npm run lint`, and `npm run typecheck`).
 
 ## Getting Started
 ### Prerequisites
@@ -231,14 +245,14 @@ See [`scripts/README-E2E.md`](scripts/README-E2E.md) for end-to-end devnet valid
 |----------|---------|
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Storage layout, share accounting math, asset flow diagrams |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Development setup, CI requirements, PR process |
+| [`scripts/README.md`](scripts/README.md) | Index of CI, codegen, devnet, and mainnet scripts with safety notes |
 | [`scripts/README-E2E.md`](scripts/README-E2E.md) | End-to-end devnet test guide |
 | [`SECURITY.md`](SECURITY.md) | Trust model, threat analysis, pause-semantics matrix, and owner-compromise runbook |
-| [`docs/BUG_BOUNTY.md`](docs/BUG_BOUNTY.md) | Bug bounty scope, severity rubric, safe-harbor terms, and payout process |
 | [`docs/MAINNET_CHECKLIST.md`](docs/MAINNET_CHECKLIST.md) | Pre-mainnet deployment checklist |
 | [`docs/DEX_INTEGRATION.md`](docs/DEX_INTEGRATION.md) | DEX strategy behaviour, integration assumptions, and liquidity routing |
 | [`docs/BLEND_INTEGRATION_RESEARCH.md`](docs/BLEND_INTEGRATION_RESEARCH.md) | Blend protocol supply/withdraw design and cross-contract call patterns |
 | [`docs/LEAST_PRIVILEGE_AGENT.md`](docs/LEAST_PRIVILEGE_AGENT.md) | Least-privilege evaluation: separate rebalancer vs reporter agent roles (Issue #606) |
-| [`docs/GUARDIAN_KEY_DESIGN.md`](docs/GUARDIAN_KEY_DESIGN.md) | Guardian-key design: second signature for `execute_upgrade` (Issue #607) |
+| [`docs/GUARDIAN_KEY_DESIGN.md`](docs/GUARDIAN_KEY_DESIGN.md) | Guardian-key evaluation: second signature for `execute_upgrade` (Issues #607, #922 — formally deferred) |
 
 | [`docs/FORMAL_VERIFICATION.md`](docs/FORMAL_VERIFICATION.md) | Kani proofs and share-accounting properties (Issue #672) |
 | [`docs/ACCESSIBILITY.md`](docs/ACCESSIBILITY.md) | WCAG 2.1 AA statement, axe-core CI, and screen-reader checklist (Issue #668) |
@@ -545,9 +559,16 @@ The deployment script will:
 
 ### Testnet
 
+There is no dedicated testnet script. `scripts/deploy-devnet.sh` is the only
+non-mainnet deployment script; it reads `SOROBAN_RPC_URL` and
+`SOROBAN_NETWORK_PASSPHRASE` from the environment, so point those at the
+testnet endpoints to deploy there:
+
 ```bash
-# Deploy everything to Stellar testnet
-./scripts/deploy.sh --network testnet
+# Run `./scripts/deploy-devnet.sh --help` for all options
+export SOROBAN_RPC_URL=https://soroban-testnet.stellar.org
+export SOROBAN_NETWORK_PASSPHRASE="Test SDF Network ; September 2015"
+./scripts/deploy-devnet.sh
 ```
 
 ### Mainnet
@@ -560,7 +581,7 @@ npm ci
 npm test
 
 # Deploy to mainnet
-./scripts/deploy.sh --network mainnet
+./scripts/deploy-mainnet.sh
 ```
 ## Infrastructure (Recommended)
 
@@ -596,7 +617,7 @@ Webhook: Same server as agent, or a separate serverless function
 
 
 ## Contributing
-Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md) for details on our code of conduct, development setup, and the process for submitting pull requests.
+Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md) and [Code of Conduct](CODE_OF_CONDUCT.md) for details on community standards, development setup, and the process for submitting pull requests.
 
 ### Quick Start for Contributors
 1. **Fork the repo**, then:
@@ -606,7 +627,7 @@ Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md)
    git push origin feature/your-feature-name
    ```
 2. **Open a Pull Request** against the `main` branch.
-3. Please make sure to run `cargo test` and `npm test` before submitting.
+3. Please make sure to run `cargo test` (in `neurowealth-vault/`) and `npm test` (in each package you changed, e.g. `agent/` or `whatsapp/`) before submitting.
 
 
 ### On-chain rate limits
@@ -623,3 +644,13 @@ guidance.
 
 
 --
+
+
+## License
+
+NeuroWealth is released under the [MIT License](LICENSE). Every component in
+this repository (the Soroban contracts in `neurowealth-vault/`, the `agent/`,
+`whatsapp/` and `frontend/` services, and the `packages/*` libraries) is
+covered by it, and each package manifest (`Cargo.toml` / `package.json`)
+declares `MIT` accordingly. By contributing, you agree that your contributions
+are licensed under the same terms.

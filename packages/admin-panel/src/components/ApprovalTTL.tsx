@@ -49,8 +49,11 @@ export function ApprovalTTL({ client, signer }: ApprovalTTLProps) {
     setTxHash(null);
 
     try {
-      const result = await client.set_approval_ttl(signer, value);
-      setTxHash(result?.hash ?? null);
+      const result = await client.set_approval_ttl(signer as any, value);
+      if (!result.hash) {
+        throw new Error('Transaction did not return a hash');
+      }
+      setTxHash(result.hash);
       setTtl(value);
 
       // Poll for confirmation

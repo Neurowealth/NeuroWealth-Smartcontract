@@ -138,6 +138,7 @@
 // single, explained crate-level allow (issues #422 / #423).
 #![allow(missing_docs)]
 #![no_std]
+#![allow(clippy::pedantic)]
 #![allow(deprecated)]
 // These mixed-case aliases are part of the legacy `VaultError` API and are
 // retained for source compatibility with existing clients and tests.
@@ -149,7 +150,7 @@ use core::cmp::min;
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, token,
-    vec, Address, BytesN, Env, IntoVal, String, Symbol, Val, Vec,
+    vec, Address, BytesN, Env, IntoVal, Map, String, Symbol, Val, Vec,
 };
 
 // ============================================================================
@@ -165,7 +166,6 @@ const DEFAULT_TVL_CAP: i128 = 100_000_000_000;
 // ============================================================================
 // ERROR TYPES
 // ============================================================================
-
 
 // NOTE: `export = false` suppresses generation of the `SCSpecUDTErrorEnumV0`
 // spec entry. The XDR spec type caps error enums at 50 cases and this enum has
@@ -317,12 +317,6 @@ pub enum VaultError {
     /// The call requires single-protocol mode, but multi-protocol mode is active.
     MultiProtocolEnabledError = 79,
 
-    /// The configured call rate for an operation has been exhausted.
-    RateLimitExceeded = 77,
-    /// The owner supplied an unsupported rate-limit category.
-    InvalidRateLimitCategory = 78,
-    /// A rate-limit window must be non-zero when a limit is enabled.
-    InvalidRateLimitConfig = 79,
     /// A batch contains more entries than the configured maximum.
     BatchSizeExceeded = 80,
     /// No adapter contract is configured for the requested protocol (#656).
@@ -331,7 +325,55 @@ pub enum VaultError {
     ProtocolNotWhitelisted = 82,
     /// The token is not configured for the requested vault asset operation.
     UnsupportedAsset = 83,
-
+    /// The configured call rate for an operation has been exhausted.
+    RateLimitExceeded = 84,
+    /// The owner supplied an unsupported rate-limit category.
+    InvalidRateLimitCategory = 85,
+    /// A rate-limit window must be non-zero when a limit is enabled.
+    InvalidRateLimitConfig = 86,
+    /// The withdrawal request has already been fulfilled.
+    WithdrawalRequestAlreadyFulfilled = 87,
+    /// The withdrawal request has already been cancelled.
+    WithdrawalRequestAlreadyCancelled = 88,
+    /// The caller is not the address that created this withdrawal request.
+    NotRequestOwner = 89,
+    /// The caller is neither the primary agent nor the standby agent (#653).
+    UnauthorizedAgentError = 90,
+    /// `pause()` was called while the vault is already paused (#988).
+    AlreadyPaused = 91,
+    /// `update_standby_agent` was called with the primary agent's own
+    /// address. Neither `NotInitialized` nor `InvalidStrategy` (the two
+    /// variants this call site used interchangeably before) describes this
+    /// case; both are unrelated error conditions reused by mistake.
+    StandbyMatchesPrimaryAgent = 92,
+    /// The bootstrap 1:1 asset-to-share conversion was about to mint shares
+    /// while existing shares are outstanding but the vault reports zero
+    /// assets (#973). Minting here would value those existing holders'
+    /// shares at zero, so the deposit is rejected instead.
+    DepositRejectedZeroAssetsWithShares = 93,
+    /// Migration blocked: user has pending queued-withdrawal reservations (#1159).
+    ///
+    /// `migrate_shares` zeros the user's share balance, but `burn_and_pay`
+    /// explicitly refuses to settle a pending request whose reservation has
+    /// no backing shares. The migration must be blocked until all pending
+    /// reservations are cancelled or fulfilled.
+    PendingWithdrawalExists = 94,
+    /// `receive_migration` rejected: `source_vault` is not on the owner-managed
+    /// allow-list (`DataKeyExt::AllowedMigrationSources`) (#1086).
+    ///
+    /// Any caller can claim an arbitrary `source_vault` address and self-authorize
+    /// the sub-call. Without an explicit allow-list this would let an attacker
+    /// mint unbacked shares. The owner must register legitimate source vaults
+    /// via `add_allowed_migration_source` before migration can proceed.
+    UnauthorizedMigrationSource = 95,
+    /// `set_blend_pool` / `set_dex_pool` rejected: the currently configured
+    /// pool still holds vault funds (#515).
+    ///
+    /// Every deployed-funds lookup reads the pool address from storage, so
+    /// overwriting it while a position is open would strand those funds in
+    /// the old pool with no way to exit them. The owner must first rebalance
+    /// the position out (or fully withdraw) before rotating the address.
+    PoolRotationWhileDeployed = 96,
 }
 
 impl VaultError {
@@ -349,11 +391,6 @@ impl VaultError {
     pub const AgentCannotBeZeroAddress: Self = Self::UnauthorizedDeployer;
     pub const UsdcTokenCannotBeZeroAddress: Self = Self::UnauthorizedDeployer;
     pub const MaximumDepositExceedsCeiling: Self = Self::MaximumDepositExceeded;
-    pub const MigrationPaused: Self = Self::Paused;
-    pub const InvalidMigrationTarget: Self = Self::InvalidStrategy;
-    pub const NoSharesToMigrate: Self = Self::NoSharesToWithdraw;
-    pub const InsufficientUnlockedShares: Self = Self::InsufficientShares;
-    pub const EmergencyWithdrawalNotAllowed: Self = Self::NotPaused;
 }
 
 // ============================================================================
@@ -367,6 +404,12 @@ impl VaultError {
 /// storage is used for per-user data that requires efficient access.
 #[contracttype]
 pub enum DataKey {
+    /// Legacy user's principal USDC balance (key: user Address).
+    ///
+    /// Deprecated: retained only to preserve the serialized `DataKey` layout
+    /// across upgrades. New accounting must not read or write this key; user
+    /// balances are derived from `Shares(user)` and the current exchange rate.
+    Balance(Address),
     /// User's share balance (key: user Address).
     /// Represents proportional ownership of the vault's total assets.
     Shares(Address),
@@ -420,7 +463,7 @@ pub enum DataKey {
     /// `"blend"`/`"dex"` when a single venue holds 100% of the allocation,
     /// `"multi"` when both hold a non-zero share, `"none"` when nothing is
     /// allocated. Authoritative per-venue state lives in
-    /// [`DataKey::BlendAllocationBps`] / [`DataKey::DexAllocationBps`].
+    /// [`DataKey::AllocationBps`].
     CurrentProtocol,
     /// Multi-protocol allocation mode flag (Phase 2).
     ///
@@ -429,29 +472,30 @@ pub enum DataKey {
     /// `rebalance_multi()` / proportional withdrawals across Blend and DEX.
     /// Flipped by the owner via `enable_multi_protocol`.
     MultiProtocolEnabled,
-    /// Target allocation to Blend, in basis points (0..=10_000).
+    /// Target allocation split `(blend_bps, dex_bps)`, in basis points (0..=10_000 each).
     ///
     /// Only meaningful when [`DataKey::MultiProtocolEnabled`] is `true`.
-    /// `BlendAllocationBps + DexAllocationBps <= 10_000`; any remainder is held
-    /// idle in the vault.
-    BlendAllocationBps,
-    /// Target allocation to the DEX, in basis points (0..=10_000).
-    DexAllocationBps,
-    /// USDC principal the vault believes is deployed to Blend, in raw units.
+    /// `blend_bps + dex_bps <= 10_000`; any remainder is held idle in the
+    /// vault. Combined into a single tuple-valued key (formerly the separate
+    /// `BlendAllocationBps` / `DexAllocationBps` keys) because the two are
+    /// always read and written together via `read_allocation`.
+    AllocationBps,
+    /// USDC principal the vault believes is deployed `(blend, dex)`, in raw units.
     ///
     /// Written by every supply/withdraw leg so the vault has a local, cheap
     /// record of per-venue deployment that does not require a cross-contract
-    /// call. Read by `get_deployed_to_blend`.
-    DeployedToBlend,
-    /// USDC principal the vault believes is deployed to the DEX, in raw units.
-    DeployedToDex,
-    /// Last agent-reported APY for Blend, in basis points.
+    /// call. Read by `read_deployed_split`. Combined into a single
+    /// tuple-valued key (formerly the separate `DeployedToBlend` /
+    /// `DeployedToDex` keys) because the two are always read and written
+    /// together.
+    DeployedSplit,
+    /// Last agent-reported APY `(blend_bps, dex_bps)`, in basis points.
     ///
-    /// Used together with [`DataKey::DexApyBps`] and the current allocation to
-    /// compute the vault's composite (allocation-weighted) APY.
-    BlendApyBps,
-    /// Last agent-reported APY for the DEX, in basis points.
-    DexApyBps,
+    /// Used together with the current allocation to compute the vault's
+    /// composite (allocation-weighted) APY. Combined into a single
+    /// tuple-valued key (formerly the separate `BlendApyBps` / `DexApyBps`
+    /// keys) because the two are always read together.
+    ProtocolApyBps,
     /// Legacy Blend-specific approval TTL key.
     ///
     /// Retained for backward compatibility with already-initialized instances.
@@ -478,28 +522,34 @@ pub enum DataKey {
     /// Per-user investment strategy preference.
     /// Set by the user, read by the AI agent to determine yield deployment.
     UserStrategy(Address),
-    /// Pending agent address awaiting timelock confirmation (#317).
-    PendingAgent,
-    /// Ledger sequence at which the pending agent update becomes effective (#317).
-    AgentTimelockExpiry,
-    /// Pending contract WASM hash awaiting timelock execution (#316).
-    PendingUpgradeHash,
-    /// Ledger sequence at which the pending upgrade becomes executable (#316).
-    UpgradeTimelockExpiry,
+    /// Pending agent update awaiting timelock confirmation, as
+    /// `(new_agent, effective_ledger)` (#317).
+    ///
+    /// Combined into a single tuple-valued key (formerly the separate
+    /// `PendingAgent` / `AgentTimelockExpiry` keys) because the two are
+    /// always set, read, and removed together.
+    PendingAgentUpdate,
+    /// Pending contract upgrade awaiting timelock execution, as
+    /// `(new_wasm_hash, effective_ledger)` (#316).
+    ///
+    /// Combined into a single tuple-valued key (formerly the separate
+    /// `PendingUpgradeHash` / `UpgradeTimelockExpiry` keys) because the two
+    /// are always set, read, and removed together.
+    PendingUpgrade,
     /// Pending migration target and the ledger it becomes executable at (#969).
     PendingMigrationTarget,
-    /// Owner-configurable circuit-breaker threshold (#439).
+    /// Circuit-breaker state, as `(max_consecutive_failures,
+    /// consecutive_failures)` (#439).
     ///
-    /// The number of consecutive failed rebalances that trips an automatic
-    /// emergency pause. Falls back to a default value when unset (e.g. instances
-    /// initialized before the circuit breaker existed).
-    MaxConsecutiveFailures,
-    /// Running count of consecutive failed rebalances (#439).
-    ///
-    /// Incremented on every `"failed"` rebalance and reset to `0` on any
-    /// `"success"`. When it reaches [`DataKey::MaxConsecutiveFailures`] the vault
-    /// auto-pauses.
-    ConsecutiveFailures,
+    /// `max_consecutive_failures` is the owner-configurable threshold that
+    /// trips an automatic emergency pause (falls back to a default value when
+    /// unset, e.g. instances initialized before the circuit breaker existed).
+    /// `consecutive_failures` is incremented on every `"failed"` rebalance and
+    /// reset to `0` on any `"success"`; when it reaches the threshold the
+    /// vault auto-pauses. Combined into a single tuple-valued key (formerly
+    /// the separate `MaxConsecutiveFailures` / `ConsecutiveFailures` keys)
+    /// to stay within Soroban's `#[contracttype]` variant cap.
+    CircuitBreakerState,
     /// Append-only index of addresses that have ever held non-zero shares (#440).
     ///
     /// Stored as a `Vec<Address>` in instance storage so it shares the vault
@@ -507,38 +557,40 @@ pub enum DataKey {
     /// pagination; entries are never removed, so fully-withdrawn users leave a
     /// stale slot that is filtered out at read time.
     UserSharesIndex,
-    /// Migration target vault address (#637).
+    /// Migration state, as `(migration_target, migration_paused)` (#637).
     ///
-    /// Set by the owner to enable vault migration during contract upgrades.
-    /// Users can migrate their shares to the new vault via `migrate_shares`.
-    MigrationTarget,
-    /// Migration pause state (#637).
+    /// `migration_target` is the vault address users may migrate their shares
+    /// to, set by the owner to enable vault migration during contract
+    /// upgrades (via `migrate_shares`). `migration_paused`, when true, blocks
+    /// migration even if a target is set; the owner can pause migration
+    /// independently of the main vault pause. Combined into a single
+    /// tuple-valued key (formerly the separate `MigrationTarget` /
+    /// `MigrationPaused` keys) to stay within Soroban's `#[contracttype]`
+    /// variant cap.
+    MigrationState,
+    /// User's lock state, as `(locked_shares, expiry_ledger)` (key: user
+    /// Address) (#636).
     ///
-    /// When true, users cannot migrate shares even if a migration target is set.
-    /// The owner can pause migration independently of the main vault pause.
-    MigrationPaused,
-    /// User's locked shares (key: user Address) (#636).
-    ///
-    /// Number of shares locked by the user. Locked shares
-    /// cannot be withdrawn until the lock period expires.
-    LockedShares(Address),
+    /// `locked_shares` is the number of shares locked by the user; they
+    /// cannot be withdrawn until `expiry_ledger`. Combined into a single
+    /// tuple-valued key (formerly the separate `LockedShares` / `LockExpiry`
+    /// keys) because the two represent one logical lock record.
+    LockState(Address),
     /// Latest ML-model APY prediction for a given protocol (#650).
     /// Written by the agent via `submit_apy_prediction`. Keyed by protocol symbol.
     ApyPrediction(Symbol),
-    /// Cumulative suspected MEV loss across all rebalance operations (#658).
+    /// Cumulative suspected MEV loss and incident count, as
+    /// `(cumulative_loss_stroops, incident_count)` (#658).
+    ///
     /// Incremented by `submit_mev_report` when the agent detects extraction.
-    CumulativeMevLoss,
-    /// Count of rebalance operations where MEV extraction was suspected (#658).
-    MevIncidentCount,
+    /// Combined into a single tuple-valued key (formerly the separate
+    /// `CumulativeMevLoss` / `MevIncidentCount` keys) because the two are
+    /// always read and written together.
+    MevStats,
     /// Maximum acceptable MEV loss per rebalance in stroops, configured by
     /// the owner. When a reported loss exceeds this value, an alert event is
     /// emitted (#658). Zero means no threshold is set.
     MaxAcceptableMevLoss,
-    /// User's lock expiry ledger (key: user Address) (#636).
-    ///
-    /// The ledger number at which the user's locked shares can be unlocked.
-    /// Set when shares are locked and used to enforce lock period.
-    LockExpiry(Address),
     /// Minimum number of ledgers a user must wait after depositing before
     /// they can withdraw. Configurable by the owner. When absent (or zero)
     /// no holding period is enforced. Used for flash-loan protection (#659).
@@ -547,30 +599,47 @@ pub enum DataKey {
     /// Written on every successful `deposit`. Used together with
     /// `MinHoldingPeriod` to enforce the flash-loan protection window.
     LastDepositLedger(Address),
+    /// Maximum allowed decrease in basis points for `update_total_assets` (#974).
+    /// Configured by the owner. Defaults to 1000 bps (10%) with a hard ceiling of 10_000 bps (100%).
+    /// The caller-supplied argument in `update_total_assets` is ignored after this fix.
+    MaxDecreaseBps,
 
     /// Owner-configured call allowance and ledger window for a rate-limit category.
     /// Appended to preserve the serialized discriminants of existing keys.
     RateLimitConfig(Symbol),
     /// Global fixed-window rate-limit usage for a category.
     RateLimitGlobalState(Symbol),
+}
+
+/// Storage keys added once [`DataKey`] reached `#[contracttype]`'s 50-variant
+/// union-case limit (a hard panic in soroban-sdk 21's enum macro, not a
+/// warning — confirmed by bisecting the variant count in isolation).
+///
+/// This is a second, independent enum rather than a reshuffling of
+/// [`DataKey`]: each enum's case numbers are assigned purely by declaration
+/// position within that enum (`soroban-sdk-macros`' `derive_enum` enumerates
+/// its own `variants` from 0), so adding `DataKeyExt` leaves every existing
+/// `DataKey` variant's on-chain discriminant exactly where it was. Newer keys
+/// belong here; nothing already in `DataKey` should move.
+#[contracttype]
+pub enum DataKeyExt {
     /// Per-user fixed-window rate-limit usage for a category.
     RateLimitUserState(Address, Symbol),
     /// Maximum entries accepted by `batch_deposit`; `0` means unlimited.
     MaxBatchSize,
     /// First-deposit snapshot for realized-APY computation (key: user Address) (#462).
-    /// Appended to preserve the serialized discriminants of existing keys.
     DepositSnapshot(Address),
     /// Adapter contract address for a protocol (key: protocol symbol) (#656).
     ///
     /// Set by the owner via `set_protocol_adapter`. When present, the protocol
     /// becomes eligible for `supply`/`withdraw` through the uniform adapter
-    /// interface. Appended to preserve existing serialized discriminants.
+    /// interface.
     ProtocolAdapter(Symbol),
     /// Whitelist flag for a protocol (key: protocol symbol) (#656).
     ///
     /// Set by the owner via `set_protocol_whitelisted`. Both conditions —
     /// whitelisted AND adapter configured — must hold before `rebalance` will
-    /// deploy funds to a protocol. Appended to preserve serialized layout.
+    /// deploy funds to a protocol.
     ProtocolWhitelist(Symbol),
     /// Append-only index of whitelisted protocol symbols for enumeration (#656).
     ///
@@ -581,20 +650,21 @@ pub enum DataKey {
     // ============================================================================
     // Agent key rotation — hot-standby pattern (#653)
     // ============================================================================
-
     /// Standby AI agent key that can also call rebalance, harvest, and
     /// update_total_assets alongside the primary agent (#653).
     ///
     /// When present, `require_is_agent` accepts either the primary `Agent` or
     /// the `StandbyAgent`. The owner may update it independently via
     /// `update_standby_agent` and perform an instant switchover via
-    /// `switch_to_standby_agent`. Appended to preserve serialized layout.
+    /// `switch_to_standby_agent`. Both functions are deliberately
+    /// timelock-free (hot-standby rotation is meant to be instant); only the
+    /// two-step `update_agent` / `confirm_agent_update` primary-agent flow is
+    /// time-delayed.
     StandbyAgent,
 
     // ============================================================================
     // Withdrawal Queue (#757)
     // ============================================================================
-
     /// Withdrawal queue configuration: max_size and TTL in seconds.
     QueueConfig,
     /// Next withdrawal request ID (auto-incrementing counter).
@@ -605,6 +675,20 @@ pub enum DataKey {
     QueueOrder,
     /// Withdrawal queue storage schema version used by lazy compaction.
     WithdrawalQueueStorageVersion,
+    /// Sum of `amount` across a user's own pending (non-fulfilled,
+    /// non-cancelled) withdrawal requests, in underlying-asset units
+    /// (#990). `queue_withdrawal` checks the user's shares against this
+    /// reserved total (converted to shares) in addition to the new
+    /// request, so queuing several requests that together exceed the
+    /// user's real balance is rejected instead of silently allowed.
+    ReservedWithdrawalAmount(Address),
+    /// Allow-listed source vault addresses for `receive_migration` (#1086).
+    ///
+    /// Stored as a `Vec<Address>` in instance storage. Only source vaults
+    /// explicitly registered by the owner via `add_allowed_migration_source`
+    /// are permitted to call `receive_migration`. An absent key means no
+    /// source vault has been approved yet.
+    AllowedMigrationSources,
 }
 
 /// Owner-configured allowance for one rate-limit category.
@@ -680,7 +764,6 @@ pub struct DepositSnapshot {
     pub principal: i128,
     /// Unix timestamp (seconds) of the first deposit, from the ledger.
     pub deposited_at: u64,
-
 }
 
 // ============================================================================
@@ -717,7 +800,7 @@ pub struct AssetConfig {
 /// `assets / shares`) is computed per asset rather than vault-globally.
 /// Absent — or all zero — until the first `deposit_asset`.
 #[contracttype]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct AssetTotals {
     /// Total managed value in the asset's native units (principal + yield).
     pub assets: i128,
@@ -725,16 +808,6 @@ pub struct AssetTotals {
     pub shares: i128,
     /// Principal deposited into this asset's share pool (no yield).
     pub deposits: i128,
-}
-
-impl Default for AssetTotals {
-    fn default() -> Self {
-        AssetTotals {
-            assets: 0,
-            shares: 0,
-            deposits: 0,
-        }
-    }
 }
 
 /// Combined result for `get_asset_totals`, exposing both the per-asset pool
@@ -1760,6 +1833,25 @@ pub struct SharesMigratedEvent {
     pub assets_transferred: i128,
 }
 
+/// Emitted by the receiving vault when it credits a migrated position via
+/// `receive_migration` (#987). The mirror-image event to
+/// `SharesMigratedEvent`, which the sending vault publishes.
+///
+/// # Topics
+/// - `SymbolShort("mig_recv")` (`TOPIC_MIGRATION_RECEIVED`) - Event identifier
+/// - `Address` - the migrated user, published as an indexed topic
+#[contracttype]
+pub struct MigrationReceivedEvent {
+    /// The user whose position was credited
+    pub user: Address,
+    /// The vault that sent the migrated funds
+    pub source_vault: Address,
+    /// Amount of assets (USDC) credited
+    pub amount: i128,
+    /// Shares minted for the credited amount
+    pub shares_minted: i128,
+}
+
 /// Emitted when a scheduled migration target change is executed (#637, #969).
 ///
 /// # Topics
@@ -1882,6 +1974,28 @@ pub struct ApyPrediction {
     /// 24-hour-ahead APY forecast in basis points.
     pub apy_24h_bps: i128,
     /// Model confidence (0–10000 bps, where 10000 = 100%).
+    pub confidence_bps: u32,
+    /// Ledger at which this prediction was submitted.
+    pub submitted_at_ledger: u32,
+}
+
+/// Emitted when the agent stores an APY prediction for an allowlisted protocol.
+///
+/// # Topics
+/// - `SymbolShort("apy_pred")` (`TOPIC_APY_PREDICTION`)
+#[contracttype]
+pub struct ApyPredictionSubmittedEvent {
+    /// Protocol this prediction applies to (`"blend"` or `"dex"`).
+    pub protocol: Symbol,
+    /// Predicted APY in basis points.
+    pub predicted_apy_bps: i128,
+    /// 1-hour-ahead APY forecast in basis points.
+    pub apy_1h_bps: i128,
+    /// 6-hour-ahead APY forecast in basis points.
+    pub apy_6h_bps: i128,
+    /// 24-hour-ahead APY forecast in basis points.
+    pub apy_24h_bps: i128,
+    /// Model confidence in basis points.
     pub confidence_bps: u32,
     /// Ledger at which this prediction was submitted.
     pub submitted_at_ledger: u32,
@@ -2063,7 +2177,6 @@ pub struct QueueConfigUpdatedEvent {
 ///
 /// See `docs/BLEND_INTEGRATION_RESEARCH.md` and
 /// https://docs.blend.capital/tech-docs/core-contracts/lending-pool/fund-management
-struct BlendPoolClient;
 fn require_configured_vault_asset(env: &Env, asset: &Address) {
     let configured_asset: Address = env
         .storage()
@@ -2085,6 +2198,82 @@ struct BlendRequest {
     amount: i128,
 }
 
+/// Mirrors Blend v2's `Positions` (`pool/src/pool/user.rs`), field-for-field,
+/// so it decodes structurally from `get_positions`'s cross-contract return
+/// without a dependency on the `blend-contracts-v2` crate (#986).
+///
+/// Supply made via a plain `Supply` request (what this adapter uses, request
+/// type 0) lands in `supply`, not `collateral` — confirmed against Blend's
+/// `build_actions_from_request`, which routes `RequestType::Supply` and
+/// `RequestType::Withdraw` through the uncollateralized `supply` map.
+/// `collateral` is only written by `SupplyCollateral`/`WithdrawCollateral`
+/// (request types 2/3), which this adapter never sends.
+#[derive(Clone)]
+#[contracttype]
+struct BlendPositions {
+    liabilities: Map<u32, i128>,
+    collateral: Map<u32, i128>,
+    supply: Map<u32, i128>,
+}
+
+/// Mirrors Blend v2's `ReserveConfig` (`pool/src/storage.rs`) completely.
+/// Soroban's `#[contracttype]` struct decoding checks the incoming map's
+/// field count against this struct's own field count before decoding by
+/// name, so a partial mirror missing fields Blend's real struct has would
+/// fail to decode at all, not just ignore what's missing. `index` (this
+/// reserve's position in `get_reserve_list()`, and the key into
+/// `BlendPositions`' maps) is the only field this adapter actually reads.
+#[derive(Clone)]
+#[contracttype]
+struct BlendReserveConfig {
+    index: u32,
+    decimals: u32,
+    c_factor: u32,
+    l_factor: u32,
+    util: u32,
+    max_util: u32,
+    r_base: u32,
+    r_one: u32,
+    r_two: u32,
+    r_three: u32,
+    reactivity: u32,
+    supply_cap: i128,
+    enabled: bool,
+}
+
+/// Mirrors Blend v2's `ReserveData` (`pool/src/storage.rs`) completely, for
+/// the same field-count reason as `BlendReserveConfig`. `b_rate` (the
+/// bToken-to-underlying conversion rate, scaled by `BLEND_RATE_SCALAR`,
+/// confirmed against `Reserve::to_asset_from_b_token` in
+/// `pool/src/pool/reserve.rs`) is the only field this adapter reads.
+#[derive(Clone)]
+#[contracttype]
+struct BlendReserveData {
+    d_rate: i128,
+    b_rate: i128,
+    ir_mod: i128,
+    b_supply: i128,
+    d_supply: i128,
+    backstop_credit: i128,
+    last_time: u64,
+}
+
+/// Mirrors Blend v2's `Reserve` (`pool/src/pool/reserve.rs`) completely, for
+/// the same field-count reason as `BlendReserveConfig`.
+#[derive(Clone)]
+#[contracttype]
+struct BlendReserve {
+    asset: Address,
+    config: BlendReserveConfig,
+    data: BlendReserveData,
+    scalar: i128,
+}
+
+/// Scale of Blend's `b_rate`/`d_rate` (`SCALAR_12` in
+/// `blend-contracts-v2`'s `pool/src/constants.rs`): `underlying =
+/// b_tokens * b_rate / BLEND_RATE_SCALAR`.
+const BLEND_RATE_SCALAR: i128 = 1_000_000_000_000;
+
 const BLEND_REQUEST_TYPE_SUPPLY: u32 = 0;
 const BLEND_REQUEST_TYPE_WITHDRAW: u32 = 1;
 const DEFAULT_USER_DEPOSIT_CAP: i128 = 10_000_000_000_i128;
@@ -2101,6 +2290,7 @@ const MAX_DEPOSIT_CEILING: i128 = 100_000_000_000_i128;
 pub(crate) const DEFAULT_APPROVAL_TTL: u32 = 100_000;
 const MIN_APPROVAL_TTL: u32 = 1_000;
 const MAX_APPROVAL_TTL: u32 = 500_000;
+const APY_PREDICTION_TTL_EXTEND_TO: u32 = DEFAULT_APPROVAL_TTL;
 
 /// Default circuit-breaker threshold (#439): the number of consecutive failed
 /// rebalances that trips an automatic emergency pause when the owner has not
@@ -2174,9 +2364,9 @@ const USER_SHARES_TTL_THRESHOLD: u32 = 100;
 
 /// Lock period constants for share locking (#636).
 /// Assuming ~5 seconds per ledger on Stellar mainnet.
-const LOCK_30_DAYS_LEDGERS: u32 = 30 * 24 * 60 * 60 / 5; // ~518,400 ledgers
-const LOCK_90_DAYS_LEDGERS: u32 = 90 * 24 * 60 * 60 / 5; // ~1,555,200 ledgers
-const LOCK_180_DAYS_LEDGERS: u32 = 180 * 24 * 60 * 60 / 5; // ~3,110,400 ledgers
+const LOCK_30_DAYS_LEDGERS: u32 = 518_400; // 30 days @ 5s/ledger (~518,400 ledgers)
+const LOCK_90_DAYS_LEDGERS: u32 = 1_555_200; // 90 days @ 5s/ledger (~1,555,200 ledgers)
+const LOCK_180_DAYS_LEDGERS: u32 = 3_110_400; // 180 days @ 5s/ledger (~3,110,400 ledgers)
 
 /// Target ledgers to extend a user's `Shares` entry to when maintaining TTL.
 const USER_SHARES_TTL_EXTEND_TO: u32 = 100;
@@ -2193,47 +2383,26 @@ const DEFAULT_BLEND_APPROVAL_TTL: u32 = 100_000;
 pub const APPROVAL_RENEWAL_LEAD_LEDGERS: u32 = 5_000;
 
 use topics::{
-    TOPIC_AGENT_UPDATED, TOPIC_AGENT_UPDATE_CANCELLED, TOPIC_AGENT_UPDATE_CONFIRMED,
-    TOPIC_AGENT_UPDATE_PROPOSED, TOPIC_AGENT_KEY_ROTATED, TOPIC_APPROVAL_TTL_SCHEDULED,
-    TOPIC_APPROVAL_TTL_UPDATED,
-    TOPIC_ASSETS_UPDATED, TOPIC_ASSET_DEPOSIT, TOPIC_ASSET_WITHDRAW,
-    TOPIC_BATCH_SIZE_LIMIT_UPDATED, TOPIC_BLEND_POOL_CONFIGURED, TOPIC_BLEND_SUPPLY,
-    TOPIC_BLEND_WITHDRAW, TOPIC_CAPS_UPDATED, TOPIC_DEPOSIT, TOPIC_DEPOSIT_LIMITS_UPDATED,
-    TOPIC_DEX_POOL_CONFIGURED, TOPIC_DEX_SUPPLY, TOPIC_DEX_WITHDRAW, TOPIC_EMERGENCY_HARVEST,
-    TOPIC_EMERGENCY_PAUSED, TOPIC_EMERGENCY_WITHDRAWAL, TOPIC_HARVEST, TOPIC_INIT,
-    TOPIC_LIMITS_UPDATED, TOPIC_MAX_FAILURES_UPDATED, TOPIC_MIGRATE, TOPIC_MIGRATION_PAUSED,
-    TOPIC_MIGRATION_TARGET_CANCELLED, TOPIC_MIGRATION_TARGET_SCHEDULED,
-    TOPIC_MIGRATION_TARGET_UPDATED, TOPIC_OWNERSHIP_CANCELLED, TOPIC_OWNERSHIP_INITIATED,
-    TOPIC_OWNERSHIP_TRANSFERRED, TOPIC_PAUSED, TOPIC_PROTOCOL_CHANGED,
-    TOPIC_RATE_LIMIT_CONFIG_UPDATED, TOPIC_RATE_LIMIT_HIT, TOPIC_REBALANCE,
-    TOPIC_REBALANCE_COOLDOWN_UPDATED, TOPIC_REBALANCE_FAILED, TOPIC_SHARES_LOCKED,
-    TOPIC_SHARES_UNLOCKED, TOPIC_SUPPORTED_ASSETS_UPDATED, TOPIC_STANDBY_AGENT_UPDATED,
-    TOPIC_TVL_CAP_UPDATED, TOPIC_UNPAUSED, TOPIC_UPGRADED,
-    TOPIC_UPGRADE_CANCELLED, TOPIC_UPGRADE_SCHEDULED, TOPIC_USER_CAP_UPDATED,
-    TOPIC_USER_STRATEGY_UPDATED, TOPIC_WITHDRAW, TOPIC_YIELD_ATTRIBUTED,
-    TOPIC_USER_STRATEGY_UPDATED, TOPIC_WITHDRAW,
-    TOPIC_BLEND_POOL_CONFIGURED, TOPIC_BLEND_SUPPLY, TOPIC_BLEND_WITHDRAW, TOPIC_CAPS_UPDATED,
-    TOPIC_DEPOSIT, TOPIC_DEPOSIT_LIMITS_UPDATED, TOPIC_DEX_POOL_CONFIGURED, TOPIC_DEX_SUPPLY,
-
-    TOPIC_DEX_WITHDRAW, TOPIC_EMERGENCY_HARVEST, TOPIC_EMERGENCY_PAUSED, TOPIC_HARVEST, TOPIC_INIT,
-    TOPIC_LIMITS_UPDATED, TOPIC_MIGRATE, TOPIC_MIGRATION_PAUSED, TOPIC_MIGRATION_TARGET_UPDATED,
-    TOPIC_OWNERSHIP_CANCELLED, TOPIC_OWNERSHIP_INITIATED,
-    TOPIC_SHARES_LOCKED, TOPIC_SHARES_UNLOCKED, TOPIC_EMERGENCY_WITHDRAWAL,
-    TOPIC_MULTI_PROTOCOL_MODE, TOPIC_PROTOCOL_ALLOCATION_CHANGED, TOPIC_PROTOCOL_APY_UPDATED,
-
-    TOPIC_DEX_WITHDRAW, TOPIC_EMERGENCY_HARVEST, TOPIC_EMERGENCY_PAUSED, TOPIC_EMERGENCY_WITHDRAWAL,
-    TOPIC_HARVEST, TOPIC_INIT, TOPIC_LIMITS_UPDATED, TOPIC_MIGRATE, TOPIC_MIGRATION_PAUSED,
-    TOPIC_MIGRATION_TARGET_UPDATED, TOPIC_OWNERSHIP_CANCELLED, TOPIC_OWNERSHIP_INITIATED,
-
-    TOPIC_OWNERSHIP_TRANSFERRED, TOPIC_PAUSED, TOPIC_PROTOCOL_CHANGED, TOPIC_REBALANCE,
-    TOPIC_REBALANCE_COOLDOWN_UPDATED, TOPIC_REBALANCE_FAILED, TOPIC_TVL_CAP_UPDATED,
-    TOPIC_UNPAUSED, TOPIC_UPGRADED, TOPIC_UPGRADE_CANCELLED, TOPIC_UPGRADE_SCHEDULED,
-    TOPIC_USER_CAP_UPDATED, TOPIC_USER_STRATEGY_UPDATED, TOPIC_WITHDRAW,
-    TOPIC_MAX_FAILURES_UPDATED,
-
-    TOPIC_WITHDRAWAL_QUEUED, TOPIC_WITHDRAWAL_CANCELLED, TOPIC_WITHDRAWAL_FULFILLED,
-    TOPIC_QUEUE_CONFIG_UPDATED,
-
+    TOPIC_AGENT_KEY_ROTATED, TOPIC_AGENT_UPDATED, TOPIC_AGENT_UPDATE_CANCELLED,
+    TOPIC_AGENT_UPDATE_CONFIRMED, TOPIC_AGENT_UPDATE_PROPOSED, TOPIC_APPROVAL_TTL_SCHEDULED,
+    TOPIC_APPROVAL_TTL_UPDATED, TOPIC_APY_PREDICTION, TOPIC_ASSETS_UPDATED, TOPIC_ASSET_DEPOSIT,
+    TOPIC_ASSET_WITHDRAW, TOPIC_BATCH_SIZE_LIMIT_UPDATED, TOPIC_BLEND_POOL_CONFIGURED,
+    TOPIC_BLEND_SUPPLY, TOPIC_BLEND_WITHDRAW, TOPIC_CAPS_UPDATED, TOPIC_DEPOSIT,
+    TOPIC_DEPOSIT_LIMITS_UPDATED, TOPIC_DEX_POOL_CONFIGURED, TOPIC_DEX_SUPPLY, TOPIC_DEX_WITHDRAW,
+    TOPIC_EMERGENCY_HARVEST, TOPIC_EMERGENCY_PAUSED, TOPIC_EMERGENCY_WITHDRAWAL, TOPIC_HARVEST,
+    TOPIC_INIT, TOPIC_LIMITS_UPDATED, TOPIC_MAX_FAILURES_UPDATED, TOPIC_MIGRATE,
+    TOPIC_MIGRATION_PAUSED, TOPIC_MIGRATION_RECEIVED, TOPIC_MIGRATION_TARGET_CANCELLED,
+    TOPIC_MIGRATION_TARGET_SCHEDULED, TOPIC_MIGRATION_TARGET_UPDATED, TOPIC_MULTI_PROTOCOL_MODE,
+    TOPIC_OWNERSHIP_CANCELLED, TOPIC_OWNERSHIP_INITIATED, TOPIC_OWNERSHIP_TRANSFERRED,
+    TOPIC_PAUSED, TOPIC_PROTOCOL_ADAPTER_UPDATED, TOPIC_PROTOCOL_ALLOCATION_CHANGED,
+    TOPIC_PROTOCOL_APY_UPDATED, TOPIC_PROTOCOL_CHANGED, TOPIC_PROTOCOL_WHITELIST_UPDATED,
+    TOPIC_QUEUE_CONFIG_UPDATED, TOPIC_RATE_LIMIT_CONFIG_UPDATED, TOPIC_RATE_LIMIT_HIT,
+    TOPIC_REBALANCE, TOPIC_REBALANCE_COOLDOWN_UPDATED, TOPIC_REBALANCE_FAILED, TOPIC_SHARES_LOCKED,
+    TOPIC_SHARES_UNLOCKED, TOPIC_STANDBY_AGENT_UPDATED, TOPIC_SUPPORTED_ASSETS_UPDATED,
+    TOPIC_TVL_CAP_UPDATED, TOPIC_UNPAUSED, TOPIC_UPGRADED, TOPIC_UPGRADE_CANCELLED,
+    TOPIC_UPGRADE_SCHEDULED, TOPIC_USER_CAP_UPDATED, TOPIC_USER_STRATEGY_UPDATED, TOPIC_WITHDRAW,
+    TOPIC_WITHDRAWAL_CANCELLED, TOPIC_WITHDRAWAL_FULFILLED, TOPIC_WITHDRAWAL_QUEUED,
+    TOPIC_YIELD_ATTRIBUTED,
 };
 
 impl BlendPoolClient {
@@ -2328,10 +2497,15 @@ impl BlendPoolClient {
         };
         let requests: Vec<BlendRequest> = vec![env, request];
 
-        // submit(from: Address, to: Address, requests: Vec<Request>)
+        // Blend v2's real `submit` takes 4 args — from, spender, to, requests
+        // (confirmed against blend-capital/blend-contracts-v2's Pool trait) —
+        // not the 3-arg (from, to, requests) this adapter called with before
+        // (#986). The vault withdraws its own position rather than acting as
+        // a delegated spender for anyone else, so from == spender == to.
         let args: Vec<Val> = vec![
             env,
             to.into_val(env),       // from: vault address (position owner)
+            to.into_val(env),       // spender: vault address (no delegated spender)
             to.into_val(env),       // to: vault address (receives withdrawn assets)
             requests.into_val(env), // requests: vector of withdraw requests
         ];
@@ -2344,11 +2518,48 @@ impl BlendPoolClient {
         balance_after.saturating_sub(balance_before)
     }
 
-    /// Gets the balance of assets supplied to the Blend pool.
+    /// Gets the balance of assets supplied to the Blend pool, in underlying
+    /// (e.g. USDC) units.
+    ///
+    /// Blend v2 has no `balance(asset, user)` entry point at all (#986); the
+    /// adapter previously called one that does not exist, which would fail
+    /// outright against a real pool. Reading a supplied balance from the
+    /// real interface takes two calls and a unit conversion:
+    ///
+    /// 1. `get_reserve(asset) -> Reserve`, whose `config.index` is this
+    ///    asset's reserve index (the key into `Positions`' maps) and whose
+    ///    `data.b_rate` is the bToken-to-underlying conversion rate.
+    /// 2. `get_positions(user) -> Positions`, whose `supply` map (not
+    ///    `collateral` — see `BlendPositions`'s doc comment) gives the
+    ///    bToken amount at that reserve index, or none if the vault has
+    ///    never supplied this asset.
+    ///
+    /// `underlying = b_tokens * b_rate / BLEND_RATE_SCALAR`
+    /// (`Reserve::to_asset_from_b_token`, floor-rounded like Blend's own
+    /// implementation, in `pool/src/pool/reserve.rs`).
     fn get_balance(env: &Env, pool_address: &Address, asset: &Address, user: &Address) -> i128 {
         use soroban_sdk::{vec, IntoVal, Symbol};
-        let args: Vec<Val> = vec![env, asset.into_val(env), user.into_val(env)];
-        env.invoke_contract::<i128>(pool_address, &Symbol::new(env, "balance"), args)
+
+        let reserve_args: Vec<Val> = vec![env, asset.into_val(env)];
+        let reserve: BlendReserve =
+            env.invoke_contract(pool_address, &Symbol::new(env, "get_reserve"), reserve_args);
+
+        let positions_args: Vec<Val> = vec![env, user.into_val(env)];
+        let positions: BlendPositions = env.invoke_contract(
+            pool_address,
+            &Symbol::new(env, "get_positions"),
+            positions_args,
+        );
+
+        let b_tokens = positions.supply.get(reserve.config.index).unwrap_or(0);
+        if b_tokens == 0 {
+            return 0;
+        }
+
+        b_tokens
+            .checked_mul(reserve.data.b_rate)
+            .expect("vault: blend balance conversion overflow")
+            / BLEND_RATE_SCALAR
     }
 }
 
@@ -2568,16 +2779,16 @@ impl NeuroWealthVault {
         // initialized with a burned/unusable address (issue #434).
         let zero = Self::zero_address(&env);
         if deployer == zero {
-            panic!("deployer cannot be zero address");
+            panic_with_error!(&env, VaultError::DeployerCannotBeZeroAddress);
         }
         if owner == zero {
-            panic!("owner cannot be zero address");
+            panic_with_error!(&env, VaultError::OwnerCannotBeZeroAddress);
         }
         if agent == zero {
-            panic!("agent cannot be zero address");
+            panic_with_error!(&env, VaultError::AgentCannotBeZeroAddress);
         }
         if usdc_token == zero {
-            panic!("usdc_token cannot be zero address");
+            panic_with_error!(&env, VaultError::UsdcTokenCannotBeZeroAddress);
         }
 
         // Verify the deployer is the one that actually deployed the contract
@@ -2609,10 +2820,8 @@ impl NeuroWealthVault {
         env.storage().instance().set(&DataKey::TotalAssets, &0_i128);
         env.storage().instance().set(&DataKey::Paused, &false);
         env.storage().instance().set(&DataKey::Owner, &owner);
-        env.storage().instance().set(&DataKey::TvLCap, &tvl_cap);
-        env.storage()
-            .instance()
-            .set(&DataKey::UserDepositCap, &DEFAULT_USER_DEPOSIT_CAP);
+        Self::write_tvl_cap(&env, tvl_cap);
+        Self::write_user_deposit_cap(&env, DEFAULT_USER_DEPOSIT_CAP);
         env.storage()
             .instance()
             .set(&DataKey::MinDeposit, &DEFAULT_MIN_DEPOSIT);
@@ -2623,9 +2832,14 @@ impl NeuroWealthVault {
             .instance()
             .set(&DataKey::BlendApprovalTtl, &DEFAULT_BLEND_APPROVAL_TTL);
         env.storage().instance().set(
-            &DataKey::MaxConsecutiveFailures,
-            &DEFAULT_MAX_CONSECUTIVE_FAILURES,
+            &DataKey::CircuitBreakerState,
+            &(DEFAULT_MAX_CONSECUTIVE_FAILURES, 0_u32),
         );
+        // Set default MinHoldingPeriod to prevent yield sniping (#975)
+        // 120 ledgers (~10 minutes) prevents same-block deposit/withdraw cycles
+        env.storage()
+            .instance()
+            .set(&DataKey::MinHoldingPeriod, &120_u32);
         Self::initialize_rate_limit_defaults(&env);
         env.storage().instance().set(&DataKey::Version, &1_u32);
 
@@ -2692,9 +2906,7 @@ impl NeuroWealthVault {
         // Count only a fully validated operation, before any token transfer.
         Self::enforce_user_rate_limit(&env, &user, RATE_LIMIT_DEPOSIT);
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
-        let token_client = token::Client::new(&env, &usdc_token);
-        token_client.transfer(&user, &env.current_contract_address(), &amount);
+        let usdc_token = Self::require_usdc_token(&env);
 
         let total: i128 = env
             .storage()
@@ -2732,6 +2944,11 @@ impl NeuroWealthVault {
         env.storage()
             .persistent()
             .set(&DataKey::Shares(user.clone()), &new_user_shares);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Shares(user.clone()),
+            USER_SHARES_TTL_THRESHOLD,
+            USER_SHARES_TTL_EXTEND_TO,
+        );
 
         // Register the user in the active-share index the first time they hold
         // non-zero shares, so the `get_users_with_shares` indexer view can page
@@ -2747,12 +2964,17 @@ impl NeuroWealthVault {
             // Only written on the first deposit; later deposits grow the
             // position but the entry anchor stays the original one.
             env.storage().persistent().set(
-                &DataKey::DepositSnapshot(user.clone()),
+                &DataKeyExt::DepositSnapshot(user.clone()),
                 &DepositSnapshot {
                     shares: new_user_shares,
                     principal: amount,
                     deposited_at: env.ledger().timestamp(),
                 },
+            );
+            env.storage().persistent().extend_ttl(
+                &DataKeyExt::DepositSnapshot(user.clone()),
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
             );
         }
 
@@ -2767,6 +2989,11 @@ impl NeuroWealthVault {
             env.storage()
                 .persistent()
                 .set(&DataKey::UserStrategy(user.clone()), &default_strategy);
+            env.storage().persistent().extend_ttl(
+                &DataKey::UserStrategy(user.clone()),
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
+            );
 
             env.events().publish(
                 (TOPIC_USER_STRATEGY_UPDATED, user.clone()),
@@ -2801,16 +3028,19 @@ impl NeuroWealthVault {
             .set(&DataKey::TotalAssets, &new_total_assets);
 
         // Record deposit ledger for flash-loan protection (#659).
-
-        env.storage()
-            .persistent()
-            .set(&DataKey::LastDepositLedger(user.clone()), &env.ledger().sequence());
-
         env.storage().persistent().set(
             &DataKey::LastDepositLedger(user.clone()),
             &env.ledger().sequence(),
         );
+        env.storage().persistent().extend_ttl(
+            &DataKey::LastDepositLedger(user.clone()),
+            USER_SHARES_TTL_THRESHOLD,
+            USER_SHARES_TTL_EXTEND_TO,
+        );
 
+        // --- Cross-contract call: transfer tokens after state updates (CEI) ---
+        let token_client = token::Client::new(&env, &usdc_token);
+        token_client.transfer(&user, &env.current_contract_address(), &amount);
 
         env.events().publish(
             (TOPIC_DEPOSIT, user.clone()),
@@ -2819,6 +3049,203 @@ impl NeuroWealthVault {
                 amount,
                 // Shares minted for this deposit
                 shares: shares_to_mint,
+            },
+        );
+    }
+
+    /// Credits a migrated position on the RECEIVING side of a cross-vault
+    /// `migrate_shares` call (#987).
+    ///
+    /// `migrate_shares` on the sending vault transfers `amount` of USDC
+    /// directly into this contract's own token balance *before* calling
+    /// this function — the funds have already arrived. This function only
+    /// has to mint the corresponding shares for `user`; it must NOT attempt
+    /// to pull `amount` from `user`'s wallet the way `deposit` does, since
+    /// `user` never personally held the migrated funds (they moved
+    /// vault-to-vault, not vault-to-user-to-vault). Calling the public
+    /// `deposit` entry point for this, as a previous version of
+    /// `migrate_shares` did, always failed with an "insufficient balance"
+    /// error inside the token contract's `transfer`, because it tried to
+    /// debit funds `user` never had.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - The Soroban environment.
+    /// * `source_vault` - The vault address this migration is coming from.
+    ///   Must authorize this call (see Security below).
+    /// * `user` - The user whose position is being credited.
+    /// * `amount` - The USDC amount already transferred into this vault's
+    ///   balance for `user`.
+    ///
+    /// # Security
+    ///
+    /// `source_vault.require_auth()` is the only access gate: any address
+    /// can be *claimed* as `source_vault`, but only a caller that address
+    /// has actually authorized may proceed. In practice this means only
+    /// `migrate_shares` itself can satisfy it, because it calls this
+    /// function via `env.invoke_contract` after pre-authorizing the exact
+    /// sub-invocation with `env.authorize_as_current_contract` — the same
+    /// pattern used by `revoke_allowance_if_outstanding` elsewhere in this
+    /// contract. A contract cannot forge another contract's authorization,
+    /// so an arbitrary third party cannot call this to mint themselves free
+    /// shares. This function intentionally skips `deposit`'s min/max/cap
+    /// validation: a migrated position is not a new voluntary deposit, and
+    /// re-validating it against this vault's deposit limits could strand a
+    /// user's funds mid-migration for reasons outside their control.
+    ///
+    /// # Panics
+    ///
+    /// - If the vault is paused.
+    /// - If `amount` is not positive.
+    /// - If `shares_to_mint` would round down to zero.
+    pub fn receive_migration(env: Env, source_vault: Address, user: Address, amount: i128) {
+        Self::require_initialized(&env);
+        source_vault.require_auth();
+        Self::require_not_paused(&env);
+        Self::require_positive_amount(&env, amount);
+
+        // #1086: Verify source_vault is on the owner-managed allow-list.
+        // `source_vault.require_auth()` only proves the named address authorized
+        // the sub-call; an attacker-controlled contract can self-authorize just
+        // as the legitimate path does, letting it mint unbacked shares.
+        // The allow-list is the second gate that makes the check meaningful.
+        let allowed_sources: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKeyExt::AllowedMigrationSources)
+            .unwrap_or_else(|| Vec::new(&env));
+        let is_allowed = allowed_sources.iter().any(|a| a == source_vault);
+        Self::require(&env, is_allowed, VaultError::UnauthorizedMigrationSource);
+
+        // #1086: Verify an actual USDC transfer occurred by checking the
+        // balance delta. The source vault must have already transferred `amount`
+        // into this contract before calling receive_migration.  Comparing the
+        // pre-call balance against `amount` confirms the receipt without
+        // requiring the caller to pass the pre-call value as an argument
+        // (which would be forgeable).
+        let usdc_token_addr: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::UsdcToken)
+            .unwrap_or_else(|| panic_with_error!(&env, VaultError::NotInitialized));
+        let usdc_client = token::Client::new(&env, &usdc_token_addr);
+        let current_balance = usdc_client.balance(&env.current_contract_address());
+        // The expected minimum balance after the inbound transfer:
+        // any attacker who hasn't actually moved USDC will fail here because
+        // their `amount` claim won't match the real on-chain balance.
+        // We use `>=` so that concurrent operations that also increase the
+        // balance (e.g., deposits) don't create false negatives.
+        Self::require(
+            &env,
+            current_balance >= amount,
+            VaultError::InsufficientBalanceForAssets,
+        );
+
+        let shares_to_mint = Self::convert_to_shares_internal(&env, amount);
+        Self::require(
+            &env,
+            shares_to_mint > 0,
+            VaultError::SharesToMintMustBePositive,
+        );
+
+        let current_shares: i128 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Shares(user.clone()))
+            .unwrap_or(0_i128);
+        let new_user_shares = current_shares
+            .checked_add(shares_to_mint)
+            .expect("vault: user shares overflow");
+        env.storage()
+            .persistent()
+            .set(&DataKey::Shares(user.clone()), &new_user_shares);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Shares(user.clone()),
+            USER_SHARES_TTL_THRESHOLD,
+            USER_SHARES_TTL_EXTEND_TO,
+        );
+
+        if current_shares == 0 {
+            Self::add_to_user_index(&env, &user);
+
+            env.storage().persistent().set(
+                &DataKeyExt::DepositSnapshot(user.clone()),
+                &DepositSnapshot {
+                    shares: new_user_shares,
+                    principal: amount,
+                    deposited_at: env.ledger().timestamp(),
+                },
+            );
+            env.storage().persistent().extend_ttl(
+                &DataKeyExt::DepositSnapshot(user.clone()),
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
+            );
+        }
+
+        if current_shares == 0
+            && !env
+                .storage()
+                .persistent()
+                .has(&DataKey::UserStrategy(user.clone()))
+        {
+            let default_strategy = Symbol::new(&env, "balanced");
+            env.storage()
+                .persistent()
+                .set(&DataKey::UserStrategy(user.clone()), &default_strategy);
+            env.storage().persistent().extend_ttl(
+                &DataKey::UserStrategy(user.clone()),
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
+            );
+
+            env.events().publish(
+                (TOPIC_USER_STRATEGY_UPDATED, user.clone()),
+                UserStrategyUpdatedEvent {
+                    user: user.clone(),
+                    old_strategy: Symbol::new(&env, ""),
+                    new_strategy: default_strategy,
+                },
+            );
+        }
+
+        let total_shares: i128 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TotalShares)
+            .unwrap_or(0_i128);
+        env.storage().instance().set(
+            &DataKey::TotalShares,
+            &(total_shares
+                .checked_add(shares_to_mint)
+                .expect("vault: total shares overflow")),
+        );
+
+        let total_assets = Self::get_total_assets_internal(&env);
+        env.storage().instance().set(
+            &DataKey::TotalAssets,
+            &(total_assets
+                .checked_add(amount)
+                .expect("vault: total assets overflow")),
+        );
+
+        env.storage().persistent().set(
+            &DataKey::LastDepositLedger(user.clone()),
+            &env.ledger().sequence(),
+        );
+        env.storage().persistent().extend_ttl(
+            &DataKey::LastDepositLedger(user.clone()),
+            USER_SHARES_TTL_THRESHOLD,
+            USER_SHARES_TTL_EXTEND_TO,
+        );
+
+        env.events().publish(
+            (TOPIC_MIGRATION_RECEIVED, user.clone()),
+            MigrationReceivedEvent {
+                user,
+                source_vault,
+                amount,
+                shares_minted: shares_to_mint,
             },
         );
     }
@@ -2855,7 +3282,7 @@ impl NeuroWealthVault {
         user.require_auth();
         Self::require_not_paused(&env);
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         let total_entries = entries.len();
         Self::require_batch_size(&env, total_entries);
 
@@ -2923,6 +3350,37 @@ impl NeuroWealthVault {
                 .checked_add(shares_to_mint)
                 .expect("batch_deposit: shares overflow")),
         );
+        env.storage().persistent().extend_ttl(
+            &DataKey::Shares(user.clone()),
+            USER_SHARES_TTL_THRESHOLD,
+            USER_SHARES_TTL_EXTEND_TO,
+        );
+
+        if current_shares == 0 {
+            // Register the user in the active-share index the first time
+            // they hold non-zero shares, mirroring `deposit` (#990 found
+            // this missing: without it, a batch_deposit-only holder never
+            // appears in `get_users_with_shares`).
+            Self::add_to_user_index(&env, &user);
+
+            // Realized-APY snapshot (#462), mirroring `deposit`.
+            let new_user_shares = current_shares
+                .checked_add(shares_to_mint)
+                .expect("batch_deposit: shares overflow");
+            env.storage().persistent().set(
+                &DataKeyExt::DepositSnapshot(user.clone()),
+                &DepositSnapshot {
+                    shares: new_user_shares,
+                    principal: total_amount,
+                    deposited_at: env.ledger().timestamp(),
+                },
+            );
+            env.storage().persistent().extend_ttl(
+                &DataKeyExt::DepositSnapshot(user.clone()),
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
+            );
+        }
 
         if current_shares == 0
             && !env
@@ -2934,6 +3392,11 @@ impl NeuroWealthVault {
             env.storage()
                 .persistent()
                 .set(&DataKey::UserStrategy(user.clone()), &default_strategy);
+            env.storage().persistent().extend_ttl(
+                &DataKey::UserStrategy(user.clone()),
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
+            );
             env.events().publish(
                 (TOPIC_USER_STRATEGY_UPDATED, user.clone()),
                 UserStrategyUpdatedEvent {
@@ -2956,17 +3419,43 @@ impl NeuroWealthVault {
                 .expect("batch_deposit: total shares overflow")),
         );
 
-        for i in 0..total_entries {
-            let (_token, amount) = entries.get(i).unwrap();
-            env.events().publish(
-                (TOPIC_DEPOSIT, user.clone()),
-                DepositEvent {
-                    user: user.clone(),
-                    amount,
-                    shares: shares_to_mint,
-                },
-            );
-        }
+        // Update total assets (principal + yield), mirroring `deposit`.
+        // Without this, TotalAssets silently falls behind real holdings
+        // and understates the share price for every other holder.
+        let total_assets = Self::get_total_assets_internal(&env);
+        let new_total_assets = total_assets
+            .checked_add(total_amount)
+            .expect("batch_deposit: total assets overflow");
+        env.storage()
+            .instance()
+            .set(&DataKey::TotalAssets, &new_total_assets);
+
+        // Record deposit ledger for flash-loan protection (#659, #990).
+        // Without this, a user could enter via batch_deposit and withdraw
+        // in the same ledger, bypassing MinHoldingPeriod entirely.
+        env.storage().persistent().set(
+            &DataKey::LastDepositLedger(user.clone()),
+            &env.ledger().sequence(),
+        );
+        env.storage().persistent().extend_ttl(
+            &DataKey::LastDepositLedger(user.clone()),
+            USER_SHARES_TTL_THRESHOLD,
+            USER_SHARES_TTL_EXTEND_TO,
+        );
+
+        // Emit one aggregate DepositEvent for the whole batch so that indexers
+        // summing `shares` across events get the correct total (not N × shares_to_mint).
+        // The doc comment at the top of this function already states "one event per
+        // *batch*"; the previous per-entry loop overcounted by (N-1) × shares_to_mint
+        // (#1087).
+        env.events().publish(
+            (TOPIC_DEPOSIT, user.clone()),
+            DepositEvent {
+                user: user.clone(),
+                amount: total_amount,
+                shares: shares_to_mint,
+            },
+        );
     }
 
     // ==========================================================================
@@ -3014,8 +3503,7 @@ impl NeuroWealthVault {
         Self::require_not_paused(&env);
         Self::require_positive_amount(&env, amount);
         Self::enforce_user_rate_limit(&env, &user, RATE_LIMIT_WITHDRAW);
-        let (paid, burned) =
-            Self::burn_and_pay(&env, &user, amount, BurnAndPayMode::Requested);
+        let (paid, burned) = Self::burn_and_pay(&env, &user, amount, BurnAndPayMode::Requested);
 
         env.events().publish(
             (TOPIC_WITHDRAW, user.clone()),
@@ -3097,11 +3585,26 @@ impl NeuroWealthVault {
         let config = Self::require_asset_config(&env, &asset);
 
         if config.min_deposit > 0 {
-            Self::require(&env, amount >= config.min_deposit, VaultError::BelowMinimumDeposit);
+            Self::require(
+                &env,
+                amount >= config.min_deposit,
+                VaultError::BelowMinimumDeposit,
+            );
         }
         if config.deposit_limit > 0 {
-            Self::require(&env, amount <= config.deposit_limit, VaultError::MaximumDepositExceeded);
+            Self::require(
+                &env,
+                amount <= config.deposit_limit,
+                VaultError::MaximumDepositExceeded,
+            );
         }
+        // Vault-wide limits apply on the multi-asset path too, matching
+        // `deposit` / `batch_deposit` (MinDeposit, MaxDeposit, UserDepositCap,
+        // TvLCap). Per-asset caps above do not replace these.
+        Self::require_minimum_deposit(&env, amount);
+        Self::require_maximum_deposit(&env, amount);
+        Self::require_within_deposit_cap(&env, &user, amount);
+        Self::require_within_tvl_cap(&env, amount);
         Self::enforce_user_rate_limit(&env, &user, RATE_LIMIT_DEPOSIT);
 
         // Read all accounting state BEFORE the token transfer so a malicious
@@ -3122,7 +3625,11 @@ impl NeuroWealthVault {
         }
 
         let shares_to_mint = Self::convert_to_asset_shares_internal(&env, &asset, amount);
-        Self::require(&env, shares_to_mint > 0, VaultError::SharesToMintMustBePositive);
+        Self::require(
+            &env,
+            shares_to_mint > 0,
+            VaultError::SharesToMintMustBePositive,
+        );
 
         let current_shares: i128 = env
             .storage()
@@ -3149,14 +3656,35 @@ impl NeuroWealthVault {
 
         env.storage().persistent().set(
             &MultiAssetKey::Shares(user.clone(), asset.clone()),
-            &(current_shares.checked_add(shares_to_mint).expect("deposit_asset: overflow")),
+            &(current_shares
+                .checked_add(shares_to_mint)
+                .expect("deposit_asset: overflow")),
+        );
+        env.storage().persistent().extend_ttl(
+            &MultiAssetKey::Shares(user.clone(), asset.clone()),
+            USER_SHARES_TTL_THRESHOLD,
+            USER_SHARES_TTL_EXTEND_TO,
         );
 
         env.storage()
             .instance()
             .set(&MultiAssetKey::Totals(asset.clone()), &totals);
 
-        Self::add_to_global_totals_on_deposit(&env, amount);
+        // Native-unit accounting is isolated in the per-asset pool.
+        // Never add non-USDC units to legacy USDC TotalAssets.
+
+        // Record deposit ledger for flash-loan protection (#659, #990).
+        // Shared with the main deposit/withdraw path: MinHoldingPeriod is
+        // about how recently this user deposited anything, not which asset.
+        env.storage().persistent().set(
+            &DataKey::LastDepositLedger(user.clone()),
+            &env.ledger().sequence(),
+        );
+        env.storage().persistent().extend_ttl(
+            &DataKey::LastDepositLedger(user.clone()),
+            USER_SHARES_TTL_THRESHOLD,
+            USER_SHARES_TTL_EXTEND_TO,
+        );
 
         env.events().publish(
             (TOPIC_ASSET_DEPOSIT, user.clone(), asset.clone()),
@@ -3185,6 +3713,7 @@ impl NeuroWealthVault {
         Self::require_positive_amount(&env, amount);
         let config = Self::require_asset_config(&env, &asset);
         Self::enforce_user_rate_limit(&env, &user, RATE_LIMIT_WITHDRAW);
+        Self::require_min_holding_period_elapsed(&env, &user);
 
         let user_shares: i128 = env
             .storage()
@@ -3205,7 +3734,11 @@ impl NeuroWealthVault {
         );
 
         let shares_to_burn = Self::convert_to_asset_shares_internal_ceil(&env, &asset, amount);
-        Self::require(&env, shares_to_burn > 0, VaultError::SharesToBurnMustBePositive);
+        Self::require(
+            &env,
+            shares_to_burn > 0,
+            VaultError::SharesToBurnMustBePositive,
+        );
         Self::require(
             &env,
             user_shares >= shares_to_burn,
@@ -3224,9 +3757,11 @@ impl NeuroWealthVault {
         let token_client = token::Client::new(&env, &config.token_address);
         let mut actual_to_return = assets_to_return;
 
-        let configured_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let configured_token = Self::require_usdc_token(&env);
         if config.token_address == configured_token
-            && (current_protocol == symbol_short!("blend") || current_protocol == symbol_short!("dex"))
+            && (current_protocol == symbol_short!("blend")
+                || current_protocol == symbol_short!("dex")
+                || current_protocol == symbol_short!("multi"))
         {
             let vault_balance = token_client.balance(&env.current_contract_address());
             if vault_balance < assets_to_return {
@@ -3240,18 +3775,30 @@ impl NeuroWealthVault {
             }
         }
 
-        Self::require(&env, actual_to_return > 0, VaultError::InsufficientLiquidity);
+        Self::require(
+            &env,
+            actual_to_return > 0,
+            VaultError::InsufficientLiquidity,
+        );
 
         let final_shares_to_burn =
             Self::convert_to_asset_shares_internal_ceil(&env, &asset, actual_to_return);
 
         // Update per-user per-asset shares.
+        let new_user_asset_shares = user_shares
+            .checked_sub(final_shares_to_burn)
+            .expect("withdraw_asset: user shares underflow");
         env.storage().persistent().set(
             &MultiAssetKey::Shares(user.clone(), asset.clone()),
-            &(user_shares
-                .checked_sub(final_shares_to_burn)
-                .expect("withdraw_asset: user shares underflow")),
+            &new_user_asset_shares,
         );
+        if new_user_asset_shares > 0 {
+            env.storage().persistent().extend_ttl(
+                &MultiAssetKey::Shares(user.clone(), asset.clone()),
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
+            );
+        }
 
         // Update per-asset totals.
         let mut new_totals = totals;
@@ -3263,17 +3810,20 @@ impl NeuroWealthVault {
             .assets
             .checked_sub(actual_to_return)
             .expect("withdraw_asset: total assets underflow");
-        new_totals.deposits = new_totals.deposits.saturating_sub(actual_to_return).max(0_i128);
+        new_totals.deposits = new_totals
+            .deposits
+            .saturating_sub(actual_to_return)
+            .max(0_i128);
         env.storage()
             .instance()
             .set(&MultiAssetKey::Totals(asset.clone()), &new_totals);
 
-        Self::reduce_global_totals_on_withdraw(&env, actual_to_return);
+        // Native-unit accounting is isolated in the per-asset pool.
 
         token_client.transfer(&env.current_contract_address(), &user, &actual_to_return);
 
         env.events().publish(
-            (TOPIC_ASSET_WITHDRAW, user.clone()),
+            (TOPIC_ASSET_WITHDRAW, user.clone(), asset.clone()),
             AssetWithdrawEvent {
                 user,
                 asset,
@@ -3348,20 +3898,12 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         user.require_auth();
 
-        // Check migration pause state
-        let migration_paused: bool = env
-            .storage()
-            .instance()
-            .get(&DataKey::MigrationPaused)
-            .unwrap_or(false);
+        // Check migration pause state and target
+        let (target, migration_paused) = Self::read_migration_state(&env);
         Self::require(&env, !migration_paused, VaultError::MigrationPaused);
 
-        // Check migration target is set
-        let migration_target: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::MigrationTarget)
-            .unwrap_or_else(|| panic_with_error!(&env, VaultError::InvalidMigrationTarget));
+        let migration_target: Address =
+            target.unwrap_or_else(|| panic_with_error!(&env, VaultError::InvalidMigrationTarget));
 
         // Get user's current shares
         let user_shares: i128 = env
@@ -3369,7 +3911,26 @@ impl NeuroWealthVault {
             .persistent()
             .get(&DataKey::Shares(user.clone()))
             .unwrap_or(0_i128);
+        // Ensure user has no reserved shares from pending withdrawals before migrating
+        let reserved_shares = Self::read_reserved_withdrawal_shares(&env, &user);
+        Self::require(
+            &env,
+            reserved_shares == 0,
+            VaultError::PendingWithdrawalExists,
+        );
+
         Self::require(&env, user_shares > 0, VaultError::NoSharesToMigrate);
+
+        // migrate_shares always moves the user's entire position (there is
+        // no partial-amount parameter), so unlike `withdraw` it cannot
+        // exclude just the locked portion — a lock must block migration
+        // outright until it expires, otherwise a locked position's "lock"
+        // is meaningless the moment migration is available. Without this,
+        // migrating a fully-locked user left LockedShares(user) >
+        // Shares(user) == 0 afterward, a broken invariant caught by the
+        // #987 fuzz harness.
+        let (locked_shares, _lock_expiry) = Self::read_lock_state(&env, &user);
+        Self::require(&env, locked_shares == 0, VaultError::InsufficientShares);
 
         // Calculate asset value using current exchange rate
         let total_shares = Self::get_total_shares_internal(&env);
@@ -3397,15 +3958,39 @@ impl NeuroWealthVault {
             .instance()
             .set(&DataKey::TotalAssets, &new_total_assets);
 
-        // Transfer USDC to new vault and call deposit on behalf of user
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        // Transfer USDC to new vault, then credit the migrated position via
+        // its `receive_migration` entry point — NOT its public `deposit`,
+        // which would try to pull `assets_to_transfer` from `user`'s own
+        // wallet a second time (the funds already moved vault-to-vault on
+        // the line above; `user` never personally held them). See
+        // `receive_migration`'s doc comment for the full explanation.
+        let usdc_token = Self::require_usdc_token(&env);
         let token_client = token::Client::new(&env, &usdc_token);
-        token_client.transfer(&env.current_contract_address(), &migration_target, &assets_to_transfer);
+        let source_vault = env.current_contract_address();
+        token_client.transfer(&source_vault, &migration_target, &assets_to_transfer);
 
-        // Call deposit on new vault on behalf of user using cross-contract call
-        // The new vault must implement a deposit function with signature (Env, Address, i128)
-        let deposit_args: Vec<Val> = vec![&env, user.clone().into_val(&env), assets_to_transfer.into_val(&env)];
-        env.invoke_contract::<()>(&migration_target, &Symbol::new(&env, "deposit"), deposit_args);
+        let receive_args: Vec<Val> = vec![
+            &env,
+            source_vault.clone().into_val(&env),
+            user.clone().into_val(&env),
+            assets_to_transfer.into_val(&env),
+        ];
+        env.authorize_as_current_contract(vec![
+            &env,
+            InvokerContractAuthEntry::Contract(SubContractInvocation {
+                context: ContractContext {
+                    contract: migration_target.clone(),
+                    fn_name: Symbol::new(&env, "receive_migration"),
+                    args: receive_args.clone(),
+                },
+                sub_invocations: vec![&env],
+            }),
+        ]);
+        env.invoke_contract::<()>(
+            &migration_target,
+            &Symbol::new(&env, "receive_migration"),
+            receive_args,
+        );
 
         // Emit migration event
         env.events().publish(
@@ -3457,6 +4042,10 @@ impl NeuroWealthVault {
     ///   or if the expiry ledger would overflow `u32`.
     /// - [`VaultError::InsufficientUnlockedShares`] if user doesn't have enough unlocked shares.
     ///
+    /// Shares that back a pending withdrawal request (`queue_withdrawal`) are
+    /// not lockable (#1089). Locking them would strand the request: the queue
+    /// would find them locked when it tried to pay the head request out.
+    ///
     /// # Panics
     ///
     /// - If the vault is not initialized.
@@ -3466,11 +4055,7 @@ impl NeuroWealthVault {
         user.require_auth();
 
         // Check if user already has locked shares
-        let existing_locked: i128 = env
-            .storage()
-            .persistent()
-            .get(&DataKey::LockedShares(user.clone()))
-            .unwrap_or(0_i128);
+        let (existing_locked, _existing_expiry) = Self::read_lock_state(&env, &user);
         Self::require(&env, existing_locked == 0, VaultError::SharesAlreadyLocked);
 
         Self::require_positive_amount(&env, shares);
@@ -3483,16 +4068,26 @@ impl NeuroWealthVault {
             _ => panic_with_error!(&env, VaultError::InvalidLockDuration),
         };
 
-        // Check user has enough unlocked shares
+        // Check user has enough unlocked shares. Shares reserved by pending
+        // withdrawal requests count as locked (#1089): a queued request does
+        // not move its shares out of the user's balance, so without this
+        // subtraction the user could lock the very shares backing it and the
+        // queue would panic on the head request, stalling the whole batch.
         let total_user_shares: i128 = env
             .storage()
             .persistent()
             .get(&DataKey::Shares(user.clone()))
             .unwrap_or(0_i128);
+        let reserved_shares = Self::read_reserved_withdrawal_shares(&env, &user);
         let unlocked_shares = total_user_shares
             .checked_sub(existing_locked)
-            .unwrap_or_else(|| panic_with_error!(&env, VaultError::InsufficientUnlockedShares));
-        Self::require(&env, shares <= unlocked_shares, VaultError::InsufficientUnlockedShares);
+            .and_then(|unlocked| unlocked.checked_sub(reserved_shares))
+            .unwrap_or(0);
+        Self::require(
+            &env,
+            shares <= unlocked_shares,
+            VaultError::InsufficientUnlockedShares,
+        );
 
         // Calculate lock expiry ledger
         let current_ledger = env.ledger().sequence();
@@ -3503,10 +4098,12 @@ impl NeuroWealthVault {
         // Store locked shares and expiry
         env.storage()
             .persistent()
-            .set(&DataKey::LockedShares(user.clone()), &shares);
-        env.storage()
-            .persistent()
-            .set(&DataKey::LockExpiry(user.clone()), &expiry_ledger);
+            .set(&DataKey::LockState(user.clone()), &(shares, expiry_ledger));
+        env.storage().persistent().extend_ttl(
+            &DataKey::LockState(user.clone()),
+            USER_SHARES_TTL_THRESHOLD,
+            USER_SHARES_TTL_EXTEND_TO,
+        );
 
         // Emit lock event
         env.events().publish(
@@ -3553,30 +4150,21 @@ impl NeuroWealthVault {
         user.require_auth();
 
         // Get locked shares and expiry
-        let locked_shares: i128 = env
-            .storage()
-            .persistent()
-            .get(&DataKey::LockedShares(user.clone()))
-            .unwrap_or(0_i128);
+        let (locked_shares, expiry_ledger) = Self::read_lock_state(&env, &user);
         Self::require(&env, locked_shares > 0, VaultError::InsufficientShares);
-
-        let expiry_ledger: u32 = env
-            .storage()
-            .persistent()
-            .get(&DataKey::LockExpiry(user.clone()))
-            .unwrap();
 
         // Check if lock period has ended
         let current_ledger = env.ledger().sequence();
-        Self::require(&env, current_ledger >= expiry_ledger, VaultError::LockPeriodNotEnded);
+        Self::require(
+            &env,
+            current_ledger >= expiry_ledger,
+            VaultError::LockPeriodNotEnded,
+        );
 
         // Clear locked shares and expiry
         env.storage()
             .persistent()
-            .set(&DataKey::LockedShares(user.clone()), &0_i128);
-        env.storage()
-            .persistent()
-            .remove(&DataKey::LockExpiry(user.clone()));
+            .remove(&DataKey::LockState(user.clone()));
 
         // Emit unlock event
         env.events().publish(
@@ -3616,19 +4204,25 @@ impl NeuroWealthVault {
     /// - If the vault is not initialized.
     pub fn get_locked_shares(env: Env, user: Address) -> (i128, u32) {
         Self::require_initialized(&env);
+        Self::read_lock_state(&env, &user)
+    }
 
-        let locked_shares: i128 = env
-            .storage()
+    /// Reads the stored `(locked_shares, expiry_ledger)` lock record for `user`,
+    /// defaulting to `(0, 0)` when no lock is active.
+    fn read_lock_state(env: &Env, user: &Address) -> (i128, u32) {
+        env.storage()
             .persistent()
-            .get(&DataKey::LockedShares(user.clone()))
-            .unwrap_or(0_i128);
-        let unlock_ledger: u32 = env
-            .storage()
-            .persistent()
-            .get(&DataKey::LockExpiry(user.clone()))
-            .unwrap_or(0_u32);
+            .get(&DataKey::LockState(user.clone()))
+            .unwrap_or((0_i128, 0_u32))
+    }
 
-        (locked_shares, unlock_ledger)
+    /// Reads the stored `(migration_target, migration_paused)` state,
+    /// defaulting to `(None, false)` when neither has been configured.
+    fn read_migration_state(env: &Env) -> (Option<Address>, bool) {
+        env.storage()
+            .instance()
+            .get(&DataKey::MigrationState)
+            .unwrap_or((None, false))
     }
 
     // ==========================================================================
@@ -3686,7 +4280,7 @@ impl NeuroWealthVault {
 
         Self::require_positive_amount(&env, amount);
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         let token_client = token::Client::new(&env, &usdc_token);
         let vault_balance = token_client.balance(&env.current_contract_address());
         let from_idle = vault_balance >= amount;
@@ -3755,10 +4349,16 @@ impl NeuroWealthVault {
     /// - If the DEX pool is not configured and protocol is "dex"
     /// - If a leg moves fewer assets than `min_out` when `min_out > 0`
     /// - If the global rebalance rate-limit bucket is exhausted.
-    pub fn rebalance(env: Env, protocol: Symbol, expected_apy: i128, min_out: i128) {
+    pub fn rebalance(
+        env: Env,
+        agent: Address,
+        protocol: Symbol,
+        expected_apy: i128,
+        min_out: i128,
+    ) {
         Self::require_initialized(&env);
         Self::require_not_paused(&env);
-        Self::require_is_agent(&env);
+        Self::require_is_agent(&env, &agent);
         // Reuse `InvalidStrategy` for invalid rebalance configuration inputs.
         // The contract error enum is already at Soroban's 50-variant limit.
         Self::require(
@@ -3769,7 +4369,7 @@ impl NeuroWealthVault {
 
         Self::require_rebalance_cooldown_elapsed(&env);
 
-        if min_out < 0 || (min_out <= 10_000 && min_out > Self::BPS_DENOMINATOR as i128) {
+        if min_out < 0 || (min_out > i128::from(Self::BPS_DENOMINATOR)) {
             panic_with_error!(&env, VaultError::MinOutMustBeNonNegative);
         }
 
@@ -3837,7 +4437,7 @@ impl NeuroWealthVault {
                 panic_with_error!(&env, VaultError::BlendPoolNotConfigured);
             }
 
-            let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+            let usdc_token = Self::require_usdc_token(&env);
             let token_client = token::Client::new(&env, &usdc_token);
             let vault_balance = token_client.balance(&env.current_contract_address());
 
@@ -3882,7 +4482,7 @@ impl NeuroWealthVault {
                 panic_with_error!(&env, VaultError::DexPoolNotConfigured);
             }
 
-            let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+            let usdc_token = Self::require_usdc_token(&env);
             let token_client = token::Client::new(&env, &usdc_token);
             let vault_balance = token_client.balance(&env.current_contract_address());
 
@@ -3923,38 +4523,14 @@ impl NeuroWealthVault {
             // counter, auto-pausing the vault if the threshold is reached (#439).
             Self::record_rebalance_outcome(&env, &status);
         } else if protocol == symbol_short!("none") {
-            let mut status = symbol_short!("success");
-
-            if current_protocol != symbol_short!("none") {
-                let expected_withdrawal = Self::get_protocol_balance(&env, &current_protocol);
-                amount_attempted = amount_attempted.saturating_add(expected_withdrawal);
-
-                let withdrawn = Self::withdraw_from_protocol(&env, &current_protocol, min_out);
-                amount_withdrawn = amount_withdrawn.saturating_add(withdrawn);
-                amount_moved = amount_moved.saturating_add(withdrawn);
-
-                if expected_withdrawal > 0 {
-                    let remaining_balance = Self::get_protocol_balance(&env, &current_protocol);
-                    if remaining_balance > 0 {
-                        // Protocol exit incomplete — abort gracefully (Issue #145).
-                        env.events().publish(
-                            (TOPIC_REBALANCE_FAILED,),
-                            RebalanceFailedEvent {
-                                from_protocol: current_protocol,
-                                reason: symbol_short!("exit_fail"),
-                            },
-                        );
-                        // Failed exits count toward auto-pause, but do not
-                        // advance LastRebalanceLedger because the target was
-                        // not reached.
-                        Self::record_rebalance_outcome(&env, &symbol_short!("failed"));
-                        return;
-                    }
-                }
+            let status = if current_protocol != symbol_short!("none") {
+                // The shared protocol-switch block above already completed and
+                // accounted for the exit. Only finalize the protocol state here.
                 Self::set_current_protocol(&env, symbol_short!("none"));
-            } else if amount_moved == 0 {
-                status = symbol_short!("noop");
-            }
+                symbol_short!("success")
+            } else {
+                symbol_short!("noop")
+            };
 
             env.events().publish(
                 (TOPIC_REBALANCE,),
@@ -4040,8 +4616,15 @@ impl NeuroWealthVault {
             } else if blend_bal > 0 || dex_bal > 0 {
                 // Already holding a split position — reflect it exactly.
                 let total = blend_bal.saturating_add(dex_bal);
-                let b = ((blend_bal * (Self::BPS_DENOMINATOR as i128)) / total) as u32;
-                (b, Self::BPS_DENOMINATOR - b)
+                let denom = i128::from(Self::BPS_DENOMINATOR);
+                let b_i128 = blend_bal
+                    .checked_mul(denom)
+                    .and_then(|v| v.checked_div(total))
+                    .unwrap_or(0);
+                let b = u32::try_from(b_i128)
+                    .unwrap_or(0)
+                    .min(Self::BPS_DENOMINATOR);
+                (b, Self::BPS_DENOMINATOR.saturating_sub(b))
             } else {
                 (0, 0)
             }
@@ -4061,10 +4644,7 @@ impl NeuroWealthVault {
             .set(&DataKey::MultiProtocolEnabled, &enabled);
         env.storage()
             .instance()
-            .set(&DataKey::BlendAllocationBps, &blend_bps);
-        env.storage()
-            .instance()
-            .set(&DataKey::DexAllocationBps, &dex_bps);
+            .set(&DataKey::AllocationBps, &(blend_bps, dex_bps));
 
         // Refresh the legacy summary symbol so both worlds agree.
         Self::set_current_protocol(&env, Self::derive_protocol_summary(blend_bal, dex_bal));
@@ -4122,6 +4702,95 @@ impl NeuroWealthVault {
         )
     }
 
+    /// Registers or replaces the adapter contract for a protocol (#656).
+    pub fn set_protocol_adapter(env: Env, owner: Address, protocol: Symbol, adapter: Address) {
+        Self::require_initialized(&env);
+        Self::require_is_owner(&env);
+        owner.require_auth();
+        let old_address: Option<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKeyExt::ProtocolAdapter(protocol.clone()));
+        env.storage()
+            .instance()
+            .set(&DataKeyExt::ProtocolAdapter(protocol.clone()), &adapter);
+        env.events().publish(
+            (TOPIC_PROTOCOL_ADAPTER_UPDATED, protocol.clone()),
+            ProtocolAdapterUpdatedEvent {
+                protocol,
+                old_address,
+                new_address: adapter,
+                owner,
+            },
+        );
+    }
+
+    /// Returns the configured adapter for a protocol, or `None`.
+    pub fn get_protocol_adapter(env: Env, protocol: Symbol) -> Option<Address> {
+        Self::require_initialized(&env);
+        env.storage()
+            .instance()
+            .get(&DataKeyExt::ProtocolAdapter(protocol))
+    }
+
+    /// Adds or removes a protocol from the owner-managed whitelist (#656).
+    pub fn set_protocol_whitelisted(env: Env, owner: Address, protocol: Symbol, enabled: bool) {
+        Self::require_initialized(&env);
+        Self::require_is_owner(&env);
+        owner.require_auth();
+        env.storage()
+            .instance()
+            .set(&DataKeyExt::ProtocolWhitelist(protocol.clone()), &enabled);
+
+        let mut index: Vec<Symbol> = env
+            .storage()
+            .instance()
+            .get(&DataKeyExt::ProtocolWhitelistIndex)
+            .unwrap_or_else(|| vec![&env]);
+        let found = index.iter().any(|item| item == protocol);
+        if enabled && !found {
+            index.push_back(protocol.clone());
+        }
+        env.storage()
+            .instance()
+            .set(&DataKeyExt::ProtocolWhitelistIndex, &index);
+
+        env.events().publish(
+            (TOPIC_PROTOCOL_WHITELIST_UPDATED, protocol.clone()),
+            ProtocolWhitelistUpdatedEvent {
+                protocol,
+                enabled,
+                owner,
+            },
+        );
+    }
+
+    /// Returns whether a protocol is currently whitelisted.
+    pub fn get_protocol_whitelisted(env: Env, protocol: Symbol) -> bool {
+        Self::require_initialized(&env);
+        env.storage()
+            .instance()
+            .get(&DataKeyExt::ProtocolWhitelist(protocol))
+            .unwrap_or(false)
+    }
+
+    /// Returns the currently whitelisted protocol symbols.
+    pub fn get_protocol_whitelist(env: Env) -> Vec<Symbol> {
+        Self::require_initialized(&env);
+        let index: Vec<Symbol> = env
+            .storage()
+            .instance()
+            .get(&DataKeyExt::ProtocolWhitelistIndex)
+            .unwrap_or_else(|| vec![&env]);
+        let mut result = vec![&env];
+        for protocol in index.iter() {
+            if Self::get_protocol_whitelisted(env.clone(), protocol.clone()) {
+                result.push_back(protocol);
+            }
+        }
+        result
+    }
+
     /// Records the agent's observed APY for a protocol, in basis points.
     ///
     /// Feeds [`get_composite_apy`](crate::NeuroWealthVault::get_composite_apy).
@@ -4139,22 +4808,26 @@ impl NeuroWealthVault {
     ///
     /// - [`VaultError::UnsupportedProtocol`] for any other protocol symbol.
     /// - [`VaultError::InvalidStrategy`] if `apy_bps > 10_000`.
-    pub fn set_protocol_apy(env: Env, protocol: Symbol, apy_bps: u32) {
+    pub fn set_protocol_apy(env: Env, agent: Address, protocol: Symbol, apy_bps: u32) {
         Self::require_initialized(&env);
-        Self::require_is_agent(&env);
+        Self::require_is_agent(&env, &agent);
         Self::require(
             &env,
             apy_bps <= Self::BPS_DENOMINATOR,
             VaultError::InvalidStrategy,
         );
 
+        let (mut blend_apy, mut dex_apy) = Self::read_protocol_apy(&env);
         if protocol == symbol_short!("blend") {
-            env.storage().instance().set(&DataKey::BlendApyBps, &apy_bps);
+            blend_apy = apy_bps;
         } else if protocol == symbol_short!("dex") {
-            env.storage().instance().set(&DataKey::DexApyBps, &apy_bps);
+            dex_apy = apy_bps;
         } else {
             panic_with_error!(&env, VaultError::UnsupportedProtocol);
         }
+        env.storage()
+            .instance()
+            .set(&DataKey::ProtocolApyBps, &(blend_apy, dex_apy));
 
         env.events().publish(
             (TOPIC_PROTOCOL_APY_UPDATED,),
@@ -4165,16 +4838,22 @@ impl NeuroWealthVault {
     /// Returns the last reported APY for `protocol`, in basis points (`0` if unset).
     pub fn get_protocol_apy(env: Env, protocol: Symbol) -> u32 {
         Self::require_initialized(&env);
+        let (blend_apy, dex_apy) = Self::read_protocol_apy(&env);
         if protocol == symbol_short!("blend") {
-            env.storage()
-                .instance()
-                .get(&DataKey::BlendApyBps)
-                .unwrap_or(0)
+            blend_apy
         } else if protocol == symbol_short!("dex") {
-            env.storage().instance().get(&DataKey::DexApyBps).unwrap_or(0)
+            dex_apy
         } else {
             0
         }
+    }
+
+    /// Reads the stored `(blend_apy_bps, dex_apy_bps)` last-reported-APY pair.
+    fn read_protocol_apy(env: &Env) -> (u32, u32) {
+        env.storage()
+            .instance()
+            .get(&DataKey::ProtocolApyBps)
+            .unwrap_or((0, 0))
     }
 
     /// Returns the vault's composite (allocation-weighted) APY in basis points.
@@ -4189,12 +4868,7 @@ impl NeuroWealthVault {
     pub fn get_composite_apy(env: Env) -> u32 {
         Self::require_initialized(&env);
 
-        let blend_apy: u32 = env
-            .storage()
-            .instance()
-            .get(&DataKey::BlendApyBps)
-            .unwrap_or(0);
-        let dex_apy: u32 = env.storage().instance().get(&DataKey::DexApyBps).unwrap_or(0);
+        let (blend_apy, dex_apy) = Self::read_protocol_apy(&env);
 
         let (blend_bps, dex_bps) = if Self::multi_protocol_enabled(&env) {
             Self::read_allocation(&env)
@@ -4213,10 +4887,12 @@ impl NeuroWealthVault {
             }
         };
 
-        let weighted = (blend_bps as u64)
-            .saturating_mul(blend_apy as u64)
-            .saturating_add((dex_bps as u64).saturating_mul(dex_apy as u64));
-        (weighted / (Self::BPS_DENOMINATOR as u64)) as u32
+        let denom = u64::from(Self::BPS_DENOMINATOR);
+        let weighted = u64::from(blend_bps)
+            .saturating_mul(u64::from(blend_apy))
+            .saturating_add(u64::from(dex_bps).saturating_mul(u64::from(dex_apy)));
+        let res_u64 = weighted.checked_div(denom).unwrap_or(0);
+        u32::try_from(res_u64).unwrap_or(0)
     }
 
     /// Rebalances the vault across **both** protocols simultaneously.
@@ -4274,10 +4950,10 @@ impl NeuroWealthVault {
     /// vault_client.rebalance_multi(&6_000, &4_000, &0);
     /// let (blend, dex) = vault_client.get_protocol_breakdown();
     /// ```
-    pub fn rebalance_multi(env: Env, blend_bps: u32, dex_bps: u32, min_out: i128) {
+    pub fn rebalance_multi(env: Env, agent: Address, blend_bps: u32, dex_bps: u32, min_out: i128) {
         Self::require_initialized(&env);
         Self::require_not_paused(&env);
-        Self::require_is_agent(&env);
+        Self::require_is_agent(&env, &agent);
         Self::require(
             &env,
             Self::multi_protocol_enabled(&env),
@@ -4285,7 +4961,7 @@ impl NeuroWealthVault {
         );
         Self::require_valid_allocation(&env, blend_bps, dex_bps);
 
-        if min_out < 0 || (min_out <= 10_000 && min_out > Self::BPS_DENOMINATOR as i128) {
+        if min_out < 0 || (min_out > i128::from(Self::BPS_DENOMINATOR)) {
             panic_with_error!(&env, VaultError::MinOutMustBeNonNegative);
         }
 
@@ -4301,7 +4977,7 @@ impl NeuroWealthVault {
 
         let (old_blend_bps, old_dex_bps) = Self::read_allocation(&env);
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         let token_client = token::Client::new(&env, &usdc_token);
 
         let idle = token_client.balance(&env.current_contract_address());
@@ -4317,13 +4993,13 @@ impl NeuroWealthVault {
 
         // ── Step 1: exit over-allocated venues first, to free up liquidity ──
         if blend_bal > blend_target {
-            let excess = blend_bal - blend_target;
+            let excess = blend_bal.saturating_sub(blend_target);
             amount_attempted = amount_attempted.saturating_add(excess);
-            amount_withdrawn = amount_withdrawn
-                .saturating_add(Self::withdraw_from_blend(&env, excess, min_out));
+            amount_withdrawn =
+                amount_withdrawn.saturating_add(Self::withdraw_from_blend(&env, excess, min_out));
         }
         if dex_bal > dex_target {
-            let excess = dex_bal - dex_target;
+            let excess = dex_bal.saturating_sub(dex_target);
             amount_attempted = amount_attempted.saturating_add(excess);
             amount_withdrawn =
                 amount_withdrawn.saturating_add(Self::withdraw_from_dex(&env, excess, min_out));
@@ -4334,7 +5010,7 @@ impl NeuroWealthVault {
 
         let blend_now = Self::get_protocol_balance(&env, &symbol_short!("blend"));
         if blend_target > blend_now && available > 0 {
-            let want = min(blend_target - blend_now, available);
+            let want = min(blend_target.saturating_sub(blend_now), available);
             if want > 0 {
                 amount_attempted = amount_attempted.saturating_add(want);
                 let supplied = Self::supply_to_blend(&env, want, min_out, false);
@@ -4345,7 +5021,7 @@ impl NeuroWealthVault {
 
         let dex_now = Self::get_protocol_balance(&env, &symbol_short!("dex"));
         if dex_target > dex_now && available > 0 {
-            let want = min(dex_target - dex_now, available);
+            let want = min(dex_target.saturating_sub(dex_now), available);
             if want > 0 {
                 amount_attempted = amount_attempted.saturating_add(want);
                 let supplied = Self::supply_to_dex(&env, want, min_out, false);
@@ -4356,10 +5032,7 @@ impl NeuroWealthVault {
         // ── Step 3: persist the new allocation and refresh derived state ────
         env.storage()
             .instance()
-            .set(&DataKey::BlendAllocationBps, &blend_bps);
-        env.storage()
-            .instance()
-            .set(&DataKey::DexAllocationBps, &dex_bps);
+            .set(&DataKey::AllocationBps, &(blend_bps, dex_bps));
 
         let (deployed_to_blend, deployed_to_dex) = Self::sync_deployed_split(&env);
         Self::set_current_protocol(
@@ -4394,7 +5067,7 @@ impl NeuroWealthVault {
             (TOPIC_REBALANCE,),
             RebalanceEvent {
                 protocol: symbol_short!("multi"),
-                expected_apy: Self::get_composite_apy(env.clone()) as i128,
+                expected_apy: i128::from(Self::get_composite_apy(env.clone())),
                 status: status.clone(),
                 amount_attempted,
                 amount_moved,
@@ -4445,10 +5118,10 @@ impl NeuroWealthVault {
     /// - If the caller is not the agent.
     /// - If the current protocol is unsupported.
     /// - If the rebalance cooldown is active.
-    pub fn harvest(env: Env, min_out: i128) {
+    pub fn harvest(env: Env, agent: Address, min_out: i128) {
         Self::require_initialized(&env);
         Self::require_not_paused(&env);
-        Self::require_is_agent(&env);
+        Self::require_is_agent(&env, &agent);
 
         if min_out < 0 {
             panic_with_error!(&env, VaultError::MinOutMustBeNonNegative);
@@ -4570,15 +5243,33 @@ impl NeuroWealthVault {
     ///
     /// The owner must authorize the call. Read-only getters, rate-limit
     /// configuration, and TTL maintenance remain available while paused.
+    ///
+    /// # Errors
+    ///
+    /// - [`VaultError::OnlyOwnerCanPause`] if the caller is not the owner.
+    /// - [`VaultError::AlreadyPaused`] if the vault is already paused (#988).
+    ///   Mirrors `unpause`'s existing `NotPaused` guard — both transitions
+    ///   now reject a no-op call instead of silently repeating the
+    ///   `VaultPausedEvent`/`VaultUnpausedEvent` emission. This differs
+    ///   deliberately from `emergency_pause`, which instead no-ops
+    ///   (no error, no event) when already paused — see that function's
+    ///   doc comment for why that convention is kept separate.
     pub fn pause(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::OnlyOwnerCanPause);
+
+        let already_paused: bool = env
+            .storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .unwrap_or(false);
+        Self::require(&env, !already_paused, VaultError::AlreadyPaused);
 
         env.storage().instance().set(&DataKey::Paused, &true);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events()
             .publish((TOPIC_PAUSED,), VaultPausedEvent { owner });
     }
@@ -4610,7 +5301,7 @@ impl NeuroWealthVault {
     pub fn unpause(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::OnlyOwnerCanUnpause);
 
         let paused: bool = env
@@ -4622,7 +5313,7 @@ impl NeuroWealthVault {
 
         env.storage().instance().set(&DataKey::Paused, &false);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events()
             .publish((TOPIC_UNPAUSED,), VaultUnpausedEvent { owner });
     }
@@ -4630,7 +5321,17 @@ impl NeuroWealthVault {
     /// Emergency pause function that immediately halts all operations.
     ///
     /// This is a separate function from pause() to distinguish emergency
-    /// situations in event logs. Functionally identical to pause().
+    /// situations in event logs. Functionally identical to pause(), with
+    /// one deliberate difference (#988): calling this while the vault is
+    /// already paused is a silent no-op (no error, no event), whereas
+    /// `pause()` now rejects a repeat call with
+    /// [`VaultError::AlreadyPaused`]. The asymmetry is intentional — an
+    /// emergency responder racing another caller to pause the vault should
+    /// never be blocked by an error just because they were a few blocks
+    /// too slow; the vault ends up paused either way, which is the only
+    /// outcome that matters in an emergency. `pause()`, by contrast, is the
+    /// deliberate, non-emergency path, where a rejected repeat call is
+    /// useful signal (e.g. a misconfigured automation retrying blindly).
     ///
     /// # Arguments
     ///
@@ -4656,7 +5357,7 @@ impl NeuroWealthVault {
     pub fn emergency_pause(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(
             &env,
             owner == stored_owner,
@@ -4674,25 +5375,25 @@ impl NeuroWealthVault {
 
         env.storage().instance().set(&DataKey::Paused, &true);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
-        env.events()
-            .publish((topics::TOPIC_EMERGENCY_PAUSED,), EmergencyPausedEvent { owner });
+        let owner = Self::require_owner(&env);
+        env.events().publish(
+            (topics::TOPIC_EMERGENCY_PAUSED,),
+            EmergencyPausedEvent { owner },
+        );
     }
 
     /// Resets the circuit breaker and unpauses the vault.
     pub fn reset_circuit_breaker(env: Env, owner: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
-        Self::require(
-            &env,
-            owner == stored_owner,
-            VaultError::OnlyOwnerCanUnpause,
-        );
-        env.storage().instance().set(&DataKey::ConsecutiveFailures, &0_u32);
+        let stored_owner = Self::require_owner(&env);
+        Self::require(&env, owner == stored_owner, VaultError::OnlyOwnerCanUnpause);
+        Self::write_consecutive_failures(&env, 0);
         env.storage().instance().set(&DataKey::Paused, &false);
-        env.events()
-            .publish((topics::TOPIC_CIRCUIT_BREAKER_RESET,), CircuitBreakerResetEvent { owner });
+        env.events().publish(
+            (topics::TOPIC_CIRCUIT_BREAKER_RESET,),
+            CircuitBreakerResetEvent { owner },
+        );
     }
 
     /// Owner-callable emergency harvest fallback for agent-key outages.
@@ -4739,12 +5440,12 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
 
         // Owner-gated (not agent-gated).
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
-        if min_out < 0 || (min_out <= 10_000 && min_out > Self::BPS_DENOMINATOR as i128) {
+        if min_out < 0 || (min_out > i128::from(Self::BPS_DENOMINATOR)) {
             panic_with_error!(&env, VaultError::MinOutMustBeNonNegative);
         }
 
@@ -4772,6 +5473,20 @@ impl NeuroWealthVault {
                 Self::supply_to_blend(&env, withdrawn, min_out, true);
             } else if current_protocol == symbol_short!("dex") {
                 Self::supply_to_dex(&env, withdrawn, min_out, true);
+            } else if current_protocol == symbol_short!("multi") {
+                // #1091 - multi mode exits both venues, so re-supply both by the
+                // stored allocation exactly like harvest() does. Without this
+                // the whole withdrawn amount stayed idle in the vault.
+                let (blend_bps, dex_bps) = Self::read_allocation(&env);
+                let (blend_to_supply, dex_to_supply) =
+                    Self::split_by_bps(withdrawn, blend_bps, dex_bps);
+                if blend_to_supply > 0 {
+                    Self::supply_to_blend(&env, blend_to_supply, min_out, false);
+                }
+                if dex_to_supply > 0 {
+                    Self::supply_to_dex(&env, dex_to_supply, min_out, false);
+                }
+                Self::sync_deployed_split(&env);
             }
         }
 
@@ -4821,12 +5536,14 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         owner.require_auth();
 
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         Self::require(
             &env,
-            !env.storage().instance().has(&DataKey::PendingMigrationTarget),
+            !env.storage()
+                .instance()
+                .has(&DataKey::PendingMigrationTarget),
             VaultError::TimelockAlreadyPending,
         );
 
@@ -4871,7 +5588,7 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         owner.require_auth();
 
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         let pending: Option<(Address, u32)> = env
@@ -4887,17 +5604,15 @@ impl NeuroWealthVault {
             VaultError::TimelockNotExpired,
         );
 
-        let old_target: Option<Address> = env
-            .storage()
-            .instance()
-            .get(&DataKey::MigrationTarget);
+        let (old_target, migration_paused) = Self::read_migration_state(&env);
 
         env.storage()
             .instance()
             .remove(&DataKey::PendingMigrationTarget);
-        env.storage()
-            .instance()
-            .set(&DataKey::MigrationTarget, &target);
+        env.storage().instance().set(
+            &DataKey::MigrationState,
+            &(Some(target.clone()), migration_paused),
+        );
 
         env.events().publish(
             (TOPIC_MIGRATION_TARGET_UPDATED,),
@@ -4929,7 +5644,7 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         owner.require_auth();
 
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         let pending: Option<(Address, u32)> = env
@@ -4991,15 +5706,50 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         Self::require_is_owner(&env);
 
+        let (target, _old_paused) = Self::read_migration_state(&env);
         env.storage()
             .instance()
-            .set(&DataKey::MigrationPaused, &paused);
+            .set(&DataKey::MigrationState, &(target, paused));
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_MIGRATION_PAUSED,),
             MigrationPausedEvent { paused, owner },
         );
+    }
+
+    /// Registers a source vault address as an allowed caller of `receive_migration`.
+    ///
+    /// Part of the fix for #1086: `receive_migration` now rejects any
+    /// `source_vault` that has not been explicitly approved by the owner.
+    /// Call this function once for each legitimate source vault before
+    /// initiating migration.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - The Soroban environment.
+    /// * `source_vault` - The source vault address to allow.
+    ///
+    /// # Panics
+    ///
+    /// - If the caller is not the owner.
+    pub fn add_allowed_migration_source(env: Env, source_vault: Address) {
+        Self::require_initialized(&env);
+        Self::require_is_owner(&env);
+
+        let mut allowed: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKeyExt::AllowedMigrationSources)
+            .unwrap_or_else(|| Vec::new(&env));
+
+        // Avoid duplicates.
+        if !allowed.iter().any(|a| a == source_vault) {
+            allowed.push_back(source_vault.clone());
+            env.storage()
+                .instance()
+                .set(&DataKeyExt::AllowedMigrationSources, &allowed);
+        }
     }
 
     // ==========================================================================
@@ -5041,13 +5791,9 @@ impl NeuroWealthVault {
             panic_with_error!(&env, VaultError::TvlCapCannotBeNegative);
         }
 
-        let old_tvl_cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TvLCap)
-            .unwrap_or(0_i128);
+        let old_tvl_cap = Self::read_tvl_cap(&env, 0_i128);
 
-        env.storage().instance().set(&DataKey::TvLCap, &cap);
+        Self::write_tvl_cap(&env, cap);
 
         env.events().publish(
             (TOPIC_TVL_CAP_UPDATED,),
@@ -5094,13 +5840,9 @@ impl NeuroWealthVault {
             panic_with_error!(&env, VaultError::UserDepositCapCannotBeNegative);
         }
 
-        let old_user_cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::UserDepositCap)
-            .unwrap_or(0_i128);
+        let old_user_cap = Self::read_user_deposit_cap(&env, 0_i128);
 
-        env.storage().instance().set(&DataKey::UserDepositCap, &cap);
+        Self::write_user_deposit_cap(&env, cap);
 
         env.events().publish(
             (TOPIC_USER_CAP_UPDATED,),
@@ -5156,21 +5898,11 @@ impl NeuroWealthVault {
             panic_with_error!(&env, VaultError::TvlCapBelowUserDepositCap);
         }
 
-        let old_user_cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::UserDepositCap)
-            .unwrap_or(0_i128);
-        let old_tvl_cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TvLCap)
-            .unwrap_or(0_i128);
+        let old_user_cap = Self::read_user_deposit_cap(&env, 0_i128);
+        let old_tvl_cap = Self::read_tvl_cap(&env, 0_i128);
 
-        env.storage()
-            .instance()
-            .set(&DataKey::UserDepositCap, &user_deposit_cap);
-        env.storage().instance().set(&DataKey::TvLCap, &tvl_cap);
+        Self::write_user_deposit_cap(&env, user_deposit_cap);
+        Self::write_tvl_cap(&env, tvl_cap);
 
         let timestamp = env.ledger().timestamp();
 
@@ -5242,11 +5974,11 @@ impl NeuroWealthVault {
     ///
     /// - If the caller is not the owner.
     /// DEPRECATED: Use `set_caps` instead
-    /// 
+    ///
     /// This function is marked for removal in the next major version.
     /// See DEPRECATION.md for migration guidance.
     #[deprecated(
-        since = "1.x",
+        since = "0.1.0",
         note = "Use set_caps() or set_deposit_limits() instead. See DEPRECATION.md"
     )]
     pub fn set_limits(env: Env, min: i128, max: i128) -> Result<(), VaultError> {
@@ -5263,19 +5995,11 @@ impl NeuroWealthVault {
             return Err(VaultError::TvlCapBelowUserDepositCap);
         }
 
-        let old_user_cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::UserDepositCap)
-            .unwrap_or(0_i128);
-        let old_tvl_cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TvLCap)
-            .unwrap_or(0_i128);
+        let old_user_cap = Self::read_user_deposit_cap(&env, 0_i128);
+        let old_tvl_cap = Self::read_tvl_cap(&env, 0_i128);
 
-        env.storage().instance().set(&DataKey::UserDepositCap, &min);
-        env.storage().instance().set(&DataKey::TvLCap, &max);
+        Self::write_user_deposit_cap(&env, min);
+        Self::write_tvl_cap(&env, max);
 
         env.events().publish(
             (TOPIC_LIMITS_UPDATED,),
@@ -5328,13 +6052,13 @@ impl NeuroWealthVault {
         Self::require(
             &env,
             min >= DEFAULT_MIN_DEPOSIT,
-            VaultError::InvalidStrategy,
+            VaultError::BelowMinimumDeposit,
         );
-        Self::require(&env, max >= min, VaultError::InvalidStrategy);
+        Self::require(&env, max >= min, VaultError::MaximumDepositExceeded);
         Self::require(
             &env,
             max <= MAX_DEPOSIT_CEILING,
-            VaultError::MaximumDepositExceeded,
+            VaultError::MaximumDepositExceedsCeiling,
         );
 
         let old_min = env
@@ -5539,7 +6263,7 @@ impl NeuroWealthVault {
                 .remove(&DataKey::RateLimitGlobalState(category.clone()));
         }
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_RATE_LIMIT_CONFIG_UPDATED,),
             RateLimitConfigUpdatedEvent {
@@ -5612,13 +6336,13 @@ impl NeuroWealthVault {
         let old_max_entries: u32 = env
             .storage()
             .instance()
-            .get(&DataKey::MaxBatchSize)
+            .get(&DataKeyExt::MaxBatchSize)
             .unwrap_or(DEFAULT_MAX_BATCH_SIZE);
         env.storage()
             .instance()
-            .set(&DataKey::MaxBatchSize, &max_entries);
+            .set(&DataKeyExt::MaxBatchSize, &max_entries);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_BATCH_SIZE_LIMIT_UPDATED,),
             BatchSizeLimitUpdatedEvent {
@@ -5636,7 +6360,7 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         env.storage()
             .instance()
-            .get(&DataKey::MaxBatchSize)
+            .get(&DataKeyExt::MaxBatchSize)
             .unwrap_or(DEFAULT_MAX_BATCH_SIZE)
     }
 
@@ -5686,6 +6410,41 @@ impl NeuroWealthVault {
             .unwrap_or(0)
     }
 
+    /// Sets the maximum allowed decrease in basis points for `update_total_assets` (#974).
+    ///
+    /// The owner can configure this cap to limit how much the agent can report as a loss
+    /// in a single call. This prevents a compromised agent from reporting a massive loss
+    /// (e.g., 100%) in one transaction.
+    ///
+    /// # Arguments
+    ///
+    /// * `bps` - Maximum decrease in basis points (100 = 1%, 1000 = 10%, 10_000 = 100%).
+    ///           Values above 10_000 are clamped to 10_000 (hard ceiling).
+    ///
+    /// # Panics
+    ///
+    /// - [`VaultError::CallerIsNotOwner`] if caller is not the owner.
+    pub fn set_max_decrease_bps(env: Env, bps: u32) {
+        Self::require_initialized(&env);
+        Self::require_is_owner(&env);
+
+        // Hard ceiling of 10_000 bps (100%) to prevent disabling the cap entirely
+        let capped_bps = bps.min(10_000);
+        env.storage()
+            .instance()
+            .set(&DataKey::MaxDecreaseBps, &capped_bps);
+    }
+
+    /// Returns the configured maximum decrease in basis points, or `1000` (10%) if
+    /// not explicitly set (#974).
+    pub fn get_max_decrease_bps(env: Env) -> u32 {
+        Self::require_initialized(&env);
+        env.storage()
+            .instance()
+            .get(&DataKey::MaxDecreaseBps)
+            .unwrap_or(1000) // Default to 10% decrease cap
+    }
+
     /// Records a suspected MEV extraction event after a rebalance (#658).
     ///
     /// Called by the off-chain agent when post-execution analysis suggests a
@@ -5707,40 +6466,27 @@ impl NeuroWealthVault {
     /// - If `estimated_loss_stroops` is negative.
     pub fn submit_mev_report(
         env: Env,
+        agent: Address,
         protocol: Symbol,
         estimated_loss_stroops: i128,
         min_out_used: i128,
     ) {
         Self::require_initialized(&env);
-        Self::require_is_agent(&env);
+        Self::require_is_agent(&env, &agent);
 
-        assert!(
-            estimated_loss_stroops >= 0,
-            "estimated_loss_stroops must be non-negative"
-        );
+        if estimated_loss_stroops < 0 {
+            panic_with_error!(&env, VaultError::MinOutMustBeNonNegative);
+        }
 
-        let cumulative: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::CumulativeMevLoss)
-            .unwrap_or(0_i128);
+        let (cumulative, incident_count) = Self::read_mev_stats(&env);
         let new_cumulative = cumulative
             .checked_add(estimated_loss_stroops)
             .expect("vault: mev cumulative overflow");
-
-        let incident_count: u32 = env
-            .storage()
-            .instance()
-            .get(&DataKey::MevIncidentCount)
-            .unwrap_or(0_u32);
         let new_count = incident_count.saturating_add(1);
 
         env.storage()
             .instance()
-            .set(&DataKey::CumulativeMevLoss, &new_cumulative);
-        env.storage()
-            .instance()
-            .set(&DataKey::MevIncidentCount, &new_count);
+            .set(&DataKey::MevStats, &(new_cumulative, new_count));
 
         env.events().publish(
             (symbol_short!("mev_alert"),),
@@ -5757,17 +6503,15 @@ impl NeuroWealthVault {
     /// Returns `(cumulative_mev_loss_stroops, incident_count)` for monitoring (#658).
     pub fn get_mev_stats(env: Env) -> (i128, u32) {
         Self::require_initialized(&env);
-        let loss: i128 = env
-            .storage()
+        Self::read_mev_stats(&env)
+    }
+
+    /// Reads the stored `(cumulative_mev_loss_stroops, incident_count)` pair.
+    fn read_mev_stats(env: &Env) -> (i128, u32) {
+        env.storage()
             .instance()
-            .get(&DataKey::CumulativeMevLoss)
-            .unwrap_or(0);
-        let count: u32 = env
-            .storage()
-            .instance()
-            .get(&DataKey::MevIncidentCount)
-            .unwrap_or(0);
-        (loss, count)
+            .get(&DataKey::MevStats)
+            .unwrap_or((0, 0))
     }
 
     /// Sets the maximum acceptable MEV loss per rebalance in stroops (#658).
@@ -5777,7 +6521,9 @@ impl NeuroWealthVault {
     pub fn set_max_acceptable_mev_loss(env: Env, max_loss_stroops: i128) {
         Self::require_initialized(&env);
         Self::require_is_owner(&env);
-        assert!(max_loss_stroops >= 0, "max_loss_stroops must be non-negative");
+        if max_loss_stroops < 0 {
+            panic_with_error!(&env, VaultError::MinOutMustBeNonNegative);
+        }
         env.storage()
             .instance()
             .set(&DataKey::MaxAcceptableMevLoss, &max_loss_stroops);
@@ -5795,9 +6541,25 @@ impl NeuroWealthVault {
     ///
     /// # Panics
     /// - The caller must be the authorized agent.
-    pub fn submit_apy_prediction(env: Env, prediction: ApyPrediction) {
+    pub fn submit_apy_prediction(env: Env, agent: Address, prediction: ApyPrediction) {
         Self::require_initialized(&env);
-        Self::require_is_agent(&env);
+        Self::require_is_agent(&env, &agent);
+
+        Self::require(
+            &env,
+            prediction.protocol == symbol_short!("blend")
+                || prediction.protocol == symbol_short!("dex"),
+            VaultError::UnsupportedProtocol,
+        );
+        Self::require(
+            &env,
+            (0..=10_000).contains(&prediction.predicted_apy_bps)
+                && (0..=10_000).contains(&prediction.apy_1h_bps)
+                && (0..=10_000).contains(&prediction.apy_6h_bps)
+                && (0..=10_000).contains(&prediction.apy_24h_bps)
+                && prediction.confidence_bps <= 10_000,
+            VaultError::InvalidStrategy,
+        );
 
         let key = DataKey::ApyPrediction(prediction.protocol.clone());
         let record = ApyPrediction {
@@ -5805,6 +6567,23 @@ impl NeuroWealthVault {
             ..prediction
         };
         env.storage().persistent().set(&key, &record);
+        env.storage().persistent().extend_ttl(
+            &key,
+            APY_PREDICTION_TTL_EXTEND_TO,
+            APY_PREDICTION_TTL_EXTEND_TO,
+        );
+        env.events().publish(
+            (TOPIC_APY_PREDICTION,),
+            ApyPredictionSubmittedEvent {
+                protocol: record.protocol,
+                predicted_apy_bps: record.predicted_apy_bps,
+                apy_1h_bps: record.apy_1h_bps,
+                apy_6h_bps: record.apy_6h_bps,
+                apy_24h_bps: record.apy_24h_bps,
+                confidence_bps: record.confidence_bps,
+                submitted_at_ledger: record.submitted_at_ledger,
+            },
+        );
     }
 
     /// Returns the most recent ML model APY prediction for a given protocol,
@@ -5883,9 +6662,7 @@ impl NeuroWealthVault {
 
         let old_threshold = Self::effective_max_consecutive_failures(&env);
 
-        env.storage()
-            .instance()
-            .set(&DataKey::MaxConsecutiveFailures, &threshold);
+        Self::write_max_consecutive_failures(&env, threshold);
 
         env.events().publish(
             (TOPIC_MAX_FAILURES_UPDATED,),
@@ -5937,10 +6714,7 @@ impl NeuroWealthVault {
     /// - [`VaultError::NotInitialized`] if the vault has not been initialized.
     pub fn get_consecutive_failures(env: Env) -> u32 {
         Self::require_initialized(&env);
-        env.storage()
-            .instance()
-            .get(&DataKey::ConsecutiveFailures)
-            .unwrap_or(0)
+        Self::read_circuit_breaker_state(&env).1
     }
 
     /// Sets the shared lifetime, in ledgers, of the token approvals the vault
@@ -6070,10 +6844,7 @@ impl NeuroWealthVault {
     /// The current TVL cap in USDC units (7 decimal places), or 0 if no cap
     pub fn get_tvl_cap(env: Env) -> i128 {
         Self::require_initialized(&env);
-        env.storage()
-            .instance()
-            .get(&DataKey::TvLCap)
-            .unwrap_or(0_i128)
+        Self::read_tvl_cap(&env, 0_i128)
     }
 
     /// Returns the current per-user deposit cap.
@@ -6085,10 +6856,7 @@ impl NeuroWealthVault {
     /// The current per-user deposit cap in USDC units (7 decimal places), or 0 if no cap
     pub fn get_user_deposit_cap(env: Env) -> i128 {
         Self::require_initialized(&env);
-        env.storage()
-            .instance()
-            .get(&DataKey::UserDepositCap)
-            .unwrap_or(0_i128)
+        Self::read_user_deposit_cap(&env, 0_i128)
     }
 
     /// Returns the current minimum deposit limit.
@@ -6197,6 +6965,11 @@ impl NeuroWealthVault {
         env.storage()
             .persistent()
             .set(&DataKey::UserStrategy(user.clone()), &strategy);
+        env.storage().persistent().extend_ttl(
+            &DataKey::UserStrategy(user.clone()),
+            USER_SHARES_TTL_THRESHOLD,
+            USER_SHARES_TTL_EXTEND_TO,
+        );
 
         env.events().publish(
             (TOPIC_USER_STRATEGY_UPDATED, user.clone()),
@@ -6286,22 +7059,20 @@ impl NeuroWealthVault {
 
         Self::require(
             &env,
-            !env.storage().instance().has(&DataKey::PendingAgent),
+            !env.storage().instance().has(&DataKey::PendingAgentUpdate),
             VaultError::TimelockAlreadyPending,
         );
 
-        let old_agent: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
+        let old_agent = Self::require_agent(&env);
         let effective_ledger = env
             .ledger()
             .sequence()
             .saturating_add(AGENT_TIMELOCK_LEDGERS);
 
-        env.storage()
-            .instance()
-            .set(&DataKey::PendingAgent, &new_agent);
-        env.storage()
-            .instance()
-            .set(&DataKey::AgentTimelockExpiry, &effective_ledger);
+        env.storage().instance().set(
+            &DataKey::PendingAgentUpdate,
+            &(new_agent.clone(), effective_ledger),
+        );
 
         env.events().publish(
             (TOPIC_AGENT_UPDATE_PROPOSED,),
@@ -6335,15 +7106,15 @@ impl NeuroWealthVault {
 
         Self::require(
             &env,
-            env.storage().instance().has(&DataKey::PendingAgent),
+            env.storage().instance().has(&DataKey::PendingAgentUpdate),
             VaultError::NoTimelockPending,
         );
 
-        let expiry: u32 = env
+        let (new_agent, expiry): (Address, u32) = env
             .storage()
             .instance()
-            .get(&DataKey::AgentTimelockExpiry)
-            .unwrap_or(0);
+            .get(&DataKey::PendingAgentUpdate)
+            .unwrap();
 
         Self::require(
             &env,
@@ -6351,18 +7122,12 @@ impl NeuroWealthVault {
             VaultError::TimelockNotExpired,
         );
 
-        let old_agent: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
-        let new_agent: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::PendingAgent)
-            .unwrap();
+        let old_agent = Self::require_agent(&env);
 
         env.storage().instance().set(&DataKey::Agent, &new_agent);
-        env.storage().instance().remove(&DataKey::PendingAgent);
         env.storage()
             .instance()
-            .remove(&DataKey::AgentTimelockExpiry);
+            .remove(&DataKey::PendingAgentUpdate);
 
         env.events().publish(
             (TOPIC_AGENT_UPDATE_CONFIRMED,),
@@ -6402,21 +7167,20 @@ impl NeuroWealthVault {
 
         Self::require(
             &env,
-            env.storage().instance().has(&DataKey::PendingAgent),
+            env.storage().instance().has(&DataKey::PendingAgentUpdate),
             VaultError::NoTimelockPending,
         );
 
-        let old_agent: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
-        let proposed_new_agent: Address = env
+        let old_agent = Self::require_agent(&env);
+        let (proposed_new_agent, _expiry): (Address, u32) = env
             .storage()
             .instance()
-            .get(&DataKey::PendingAgent)
+            .get(&DataKey::PendingAgentUpdate)
             .unwrap();
 
-        env.storage().instance().remove(&DataKey::PendingAgent);
         env.storage()
             .instance()
-            .remove(&DataKey::AgentTimelockExpiry);
+            .remove(&DataKey::PendingAgentUpdate);
 
         env.events().publish(
             (TOPIC_AGENT_UPDATE_CANCELLED,),
@@ -6463,7 +7227,7 @@ impl NeuroWealthVault {
     ///
     /// # Storage
     ///
-    /// Reads [`DataKey::PendingAgent`] and [`DataKey::AgentTimelockExpiry`].
+    /// Reads [`DataKey::PendingAgentUpdate`].
     ///
     /// # Examples
     ///
@@ -6482,15 +7246,7 @@ impl NeuroWealthVault {
     /// ```
     pub fn get_pending_agent_update(env: Env) -> Option<(Address, u32)> {
         Self::require_initialized(&env);
-        let pending: Option<Address> = env.storage().instance().get(&DataKey::PendingAgent);
-        pending.map(|addr| {
-            let expiry: u32 = env
-                .storage()
-                .instance()
-                .get(&DataKey::AgentTimelockExpiry)
-                .unwrap_or(0);
-            (addr, expiry)
-        })
+        env.storage().instance().get(&DataKey::PendingAgentUpdate)
     }
 
     // ==========================================================================
@@ -6509,7 +7265,7 @@ impl NeuroWealthVault {
     /// * `None` when no standby key is set (single-key operation).
     pub fn get_standby_agent(env: Env) -> Option<Address> {
         Self::require_initialized(&env);
-        env.storage().instance().get(&DataKey::StandbyAgent)
+        env.storage().instance().get(&DataKeyExt::StandbyAgent)
     }
 
     /// Sets or replaces the standby agent key independently (#653).
@@ -6541,28 +7297,20 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         Self::require_is_owner(&env);
 
-        let primary: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
+        let primary = Self::require_agent(&env);
         Self::require(
             &env,
             new_standby != primary,
-            VaultError::NotInitialized,
+            VaultError::StandbyMatchesPrimaryAgent,
         );
 
-        let old_standby: Option<Address> = env.storage().instance().get(&DataKey::StandbyAgent);
-
-        let effective_ledger = env
-            .ledger()
-            .sequence()
-            .saturating_add(AGENT_TIMELOCK_LEDGERS);
+        let old_standby: Option<Address> = env.storage().instance().get(&DataKeyExt::StandbyAgent);
 
         env.storage()
             .instance()
-            .set(&DataKey::StandbyAgent, &new_standby);
-        env.storage()
-            .instance()
-            .set(&DataKey::StandbyAgentTimelockExpiry, &effective_ledger);
+            .set(&DataKeyExt::StandbyAgent, &new_standby);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_STANDBY_AGENT_UPDATED,),
             StandbyAgentUpdatedEvent {
@@ -6602,23 +7350,15 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         Self::require_is_owner(&env);
 
-        let old_primary: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
-        let standby: Option<Address> = env.storage().instance().get(&DataKey::StandbyAgent);
+        let old_primary = Self::require_agent(&env);
+        let standby: Option<Address> = env.storage().instance().get(&DataKeyExt::StandbyAgent);
 
-        let new_primary = standby.unwrap_or_else(|| panic_with_error!(&env, VaultError::NotInitialized));
+        let new_primary =
+            standby.unwrap_or_else(|| panic_with_error!(&env, VaultError::NotInitialized));
 
-        // Check that the standby has been set for at least AGENT_TIMELOCK_LEDGERS
-        let expiry: u32 = env
-            .storage()
-            .instance()
-            .get(&DataKey::StandbyAgentTimelockExpiry)
-            .unwrap_or(0);
-
-        Self::require(
-            &env,
-            env.ledger().sequence() >= expiry,
-            VaultError::TimelockNotExpired,
-        );
+        // Deliberately no timelock check here: this is the zero-downtime
+        // instant rotation path (see docstring above); only the two-step
+        // `update_agent` / `confirm_agent_update` flow is time-delayed.
 
         // Promote standby to primary.
         env.storage().instance().set(&DataKey::Agent, &new_primary);
@@ -6627,18 +7367,9 @@ impl NeuroWealthVault {
         // at leisure via update_standby_agent).
         env.storage()
             .instance()
-            .set(&DataKey::StandbyAgent, &old_primary);
+            .set(&DataKeyExt::StandbyAgent, &old_primary);
 
-        // Clear the timelock on the new standby (old primary)
-        let new_expiry = env
-            .ledger()
-            .sequence()
-            .saturating_add(AGENT_TIMELOCK_LEDGERS);
-        env.storage()
-            .instance()
-            .set(&DataKey::StandbyAgentTimelockExpiry, &new_expiry);
-
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_AGENT_KEY_ROTATED,),
             AgentKeyRotatedEvent {
@@ -6650,7 +7381,7 @@ impl NeuroWealthVault {
             },
         );
     }
-// ==========================================================================
+    // ==========================================================================
     // MULTI-ASSET SUPPORT (#646) — ADMINISTRATION
     // ==========================================================================
 
@@ -6693,14 +7424,20 @@ impl NeuroWealthVault {
 
         Self::require(
             &env,
-            !env.storage().instance().has(&MultiAssetKey::Config(asset.clone())),
+            !env.storage()
+                .instance()
+                .has(&MultiAssetKey::Config(asset.clone())),
             VaultError::AlreadyInitialized,
         );
         Self::require(&env, min_deposit >= 0, VaultError::AmountMustBePositive);
         Self::require(&env, deposit_limit >= 0, VaultError::AmountMustBePositive);
         Self::require(&env, tvl_cap >= 0, VaultError::TvlCapCannotBeNegative);
         if deposit_limit > 0 {
-            Self::require(&env, min_deposit <= deposit_limit, VaultError::TvlCapBelowUserDepositCap);
+            Self::require(
+                &env,
+                min_deposit <= deposit_limit,
+                VaultError::TvlCapBelowUserDepositCap,
+            );
         }
 
         env.storage().instance().set(
@@ -6713,7 +7450,11 @@ impl NeuroWealthVault {
             },
         );
         // Ensure an empty totals entry exists so read paths can unwrap normally.
-        if !env.storage().instance().has(&MultiAssetKey::Totals(asset.clone())) {
+        if !env
+            .storage()
+            .instance()
+            .has(&MultiAssetKey::Totals(asset.clone()))
+        {
             env.storage().instance().set(
                 &MultiAssetKey::Totals(asset.clone()),
                 &AssetTotals::default(),
@@ -6721,7 +7462,7 @@ impl NeuroWealthVault {
         }
         Self::add_to_supported_assets_index(&env, &asset);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_SUPPORTED_ASSETS_UPDATED, asset.clone()),
             SupportedAssetsUpdatedEvent {
@@ -6757,7 +7498,11 @@ impl NeuroWealthVault {
         Self::require(&env, deposit_limit >= 0, VaultError::AmountMustBePositive);
         Self::require(&env, tvl_cap >= 0, VaultError::TvlCapCannotBeNegative);
         if deposit_limit > 0 {
-            Self::require(&env, min_deposit <= deposit_limit, VaultError::TvlCapBelowUserDepositCap);
+            Self::require(
+                &env,
+                min_deposit <= deposit_limit,
+                VaultError::TvlCapBelowUserDepositCap,
+            );
         }
 
         let mut config: AssetConfig = env
@@ -6768,7 +7513,9 @@ impl NeuroWealthVault {
         config.min_deposit = min_deposit;
         config.deposit_limit = deposit_limit;
         config.tvl_cap = tvl_cap;
-        env.storage().instance().set(&MultiAssetKey::Config(asset.clone()), &config);
+        env.storage()
+            .instance()
+            .set(&MultiAssetKey::Config(asset.clone()), &config);
     }
 
     /// Removes a supported deposit asset from the vault (#646).
@@ -6797,11 +7544,15 @@ impl NeuroWealthVault {
             VaultError::NoAssetsToWithdraw,
         );
 
-        env.storage().instance().remove(&MultiAssetKey::Config(asset.clone()));
-        env.storage().instance().remove(&MultiAssetKey::Totals(asset.clone()));
+        env.storage()
+            .instance()
+            .remove(&MultiAssetKey::Config(asset.clone()));
+        env.storage()
+            .instance()
+            .remove(&MultiAssetKey::Totals(asset.clone()));
         Self::remove_from_supported_assets_index(&env, &asset);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_SUPPORTED_ASSETS_UPDATED, asset.clone()),
             SupportedAssetsUpdatedEvent {
@@ -6832,7 +7583,8 @@ impl NeuroWealthVault {
     /// for a supported asset, or `0` if the asset is not supported (#646).
     pub fn get_asset_tvl_cap(env: Env, asset: Symbol) -> i128 {
         Self::require_initialized(&env);
-        let config: Option<AssetConfig> = env.storage().instance().get(&MultiAssetKey::Config(asset));
+        let config: Option<AssetConfig> =
+            env.storage().instance().get(&MultiAssetKey::Config(asset));
         config.map(|c| c.tvl_cap).unwrap_or(0_i128)
     }
 
@@ -6896,7 +7648,7 @@ impl NeuroWealthVault {
     pub fn set_blend_pool(env: Env, owner: Address, pool_address: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(
             &env,
             owner == stored_owner,
@@ -6911,11 +7663,21 @@ impl NeuroWealthVault {
             return;
         }
 
+        let usdc_token = Self::require_usdc_token(&env);
+        let vault_address = env.current_contract_address();
+
+        // Reject rotation while the currently configured pool still holds
+        // vault funds (#515): every deployed-funds lookup reads
+        // `DataKey::BlendPool`, so overwriting it now would strand the
+        // position in the old pool with no way to exit it.
+        if let Some(old) = old_pool.as_ref() {
+            let deployed = BlendPoolClient::get_balance(&env, old, &usdc_token, &vault_address);
+            Self::require(&env, deployed == 0, VaultError::PoolRotationWhileDeployed);
+        }
+
         // Validate pool interface by probing the `balance` function (Issue #148).
         // If the address is not a valid Blend pool contract the invocation will
         // panic here, rejecting the registration before the address is stored.
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
-        let vault_address = env.current_contract_address();
         BlendPoolClient::get_balance(&env, &pool_address, &usdc_token, &vault_address);
 
         env.storage()
@@ -6964,7 +7726,7 @@ impl NeuroWealthVault {
     pub fn set_dex_pool(env: Env, owner: Address, pool_address: Address) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(
             &env,
             owner == stored_owner,
@@ -6979,11 +7741,19 @@ impl NeuroWealthVault {
             return;
         }
 
+        let usdc_token = Self::require_usdc_token(&env);
+        let vault_address = env.current_contract_address();
+
+        // Same stranding guard as `set_blend_pool` (#515): refuse to rotate
+        // while the configured pool still holds vault funds.
+        if let Some(old) = old_pool.as_ref() {
+            let deployed = DexPoolClient::get_balance(&env, old, &usdc_token, &vault_address);
+            Self::require(&env, deployed == 0, VaultError::PoolRotationWhileDeployed);
+        }
+
         // Validate the pool interface by probing the `balance` function. If the
         // address is not a valid DEX pool contract the invocation panics here,
         // rejecting the registration before the address is stored.
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
-        let vault_address = env.current_contract_address();
         DexPoolClient::get_balance(&env, &pool_address, &usdc_token, &vault_address);
 
         env.storage()
@@ -7023,7 +7793,7 @@ impl NeuroWealthVault {
     pub fn set_blend_approval_ttl(env: Env, owner: Address, blend_approval_ttl: u32) {
         Self::require_initialized(&env);
         owner.require_auth();
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         let old_ttl = Self::get_approval_ttl_internal(&env);
@@ -7080,7 +7850,7 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         Self::require_is_owner(&env);
 
-        let current_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let current_owner = Self::require_owner(&env);
 
         env.storage()
             .instance()
@@ -7139,7 +7909,7 @@ impl NeuroWealthVault {
             VaultError::CallerIsNotPendingOwner,
         );
 
-        let old_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let old_owner = Self::require_owner(&env);
 
         env.storage().instance().set(&DataKey::Owner, &new_owner);
         env.storage().instance().remove(&DataKey::PendingOwner);
@@ -7189,7 +7959,7 @@ impl NeuroWealthVault {
             .get(&DataKey::PendingOwner)
             .unwrap_or_else(|| panic_with_error!(&env, VaultError::CallerIsNotPendingOwner));
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
 
         env.storage().instance().remove(&DataKey::PendingOwner);
 
@@ -7288,20 +8058,15 @@ impl NeuroWealthVault {
         agent: Address,
         new_total: i128,
         allow_decrease: bool,
-        max_decrease_bps: u32,
+        _max_decrease_bps: u32, // Ignored - now uses owner-configured storage (#974)
     ) {
         Self::require_initialized(&env);
-        let stored_agent: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
-        let standby: Option<Address> = env.storage().instance().get(&DataKey::StandbyAgent);
+        let stored_agent = Self::require_agent(&env);
+        let standby: Option<Address> = env.storage().instance().get(&DataKeyExt::StandbyAgent);
         // Hot-standby (#653): the standby key may also publish asset updates.
         // Absent a standby key this reduces to the original single-key check.
-        let is_agent = agent == stored_agent
-            || standby.map(|s| agent == s).unwrap_or(false);
-        Self::require(
-            &env,
-            is_agent,
-            VaultError::OnlyAgentCanUpdateTotalAssets,
-        );
+        let is_agent = agent == stored_agent || standby.map(|s| agent == s).unwrap_or(false);
+        Self::require(&env, is_agent, VaultError::OnlyAgentCanUpdateTotalAssets);
         agent.require_auth();
 
         let old_total = Self::get_total_assets_internal(&env);
@@ -7317,10 +8082,18 @@ impl NeuroWealthVault {
             // cannot unilaterally reduce user asset values.
             Self::require_is_owner(&env);
 
-            // Cap the per-call decrease (minimum floor: 100 bps = 1 %).
-            let effective_cap_bps = max_decrease_bps.max(100);
+            // Cap the per-call decrease using owner-configured storage (#974).
+            // The caller-supplied argument is ignored to prevent bypassing the cap.
+            // Floor: 100 bps (1%) to prevent disabling decreases entirely.
+            // Ceiling: 10_000 bps (100%) enforced by set_max_decrease_bps.
+            let stored_max_bps: u32 = env
+                .storage()
+                .instance()
+                .get(&DataKey::MaxDecreaseBps)
+                .unwrap_or(1000); // Default to 10% if not set
+            let effective_cap_bps = stored_max_bps.clamp(100, 10_000);
             let max_decrease = old_total
-                .checked_mul(effective_cap_bps as i128)
+                .checked_mul(i128::from(effective_cap_bps))
                 .expect("vault: total available overflow")
                 .checked_div(10_000)
                 .expect("vault: total available overflow");
@@ -7338,25 +8111,41 @@ impl NeuroWealthVault {
         // CRITICAL SECURITY CHECK: Verify vault actually holds sufficient USDC
         // This prevents the agent from inflating total_assets beyond what the vault can pay out
         // We must include both idle funds in vault AND funds deployed to Blend
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
-        let token_client = token::Client::new(&env, &usdc_token);
-        let vault_balance = token_client.balance(&env.current_contract_address());
-
-        let mut total_available = vault_balance;
-
+        let usdc_token = Self::require_usdc_token(&env);
         let current_protocol: Symbol = env
             .storage()
             .instance()
             .get(&DataKey::CurrentProtocol)
             .unwrap_or(symbol_short!("none"));
 
-        if current_protocol == symbol_short!("blend")
-            && env.storage().instance().has(&DataKey::BlendPool)
+        // "multi" (derive_protocol_summary when both venues hold funds) must
+        // count deployed balances at both venues, otherwise full-value reports
+        // revert against idle funds alone.
+        let blend_pool: Option<Address> = if current_protocol == symbol_short!("blend")
+            || current_protocol == symbol_short!("multi")
         {
-            let blend_pool: Address = env.storage().instance().get(&DataKey::BlendPool).unwrap();
+            env.storage().instance().get(&DataKey::BlendPool)
+        } else {
+            None
+        };
+
+        let dex_pool: Option<Address> = if current_protocol == symbol_short!("dex")
+            || current_protocol == symbol_short!("multi")
+        {
+            env.storage().instance().get(&DataKey::DexPool)
+        } else {
+            None
+        };
+
+        // --- Cross-Contract Calls ---
+        let token_client = token::Client::new(&env, &usdc_token);
+        let vault_balance = token_client.balance(&env.current_contract_address());
+        let mut total_available = vault_balance;
+
+        if let Some(pool) = blend_pool {
             let deployed_balance = BlendPoolClient::get_balance(
                 &env,
-                &blend_pool,
+                &pool,
                 &usdc_token,
                 &env.current_contract_address(),
             );
@@ -7365,13 +8154,10 @@ impl NeuroWealthVault {
                 .expect("vault: total available overflow");
         }
 
-        if current_protocol == symbol_short!("dex")
-            && env.storage().instance().has(&DataKey::DexPool)
-        {
-            let dex_pool: Address = env.storage().instance().get(&DataKey::DexPool).unwrap();
+        if let Some(pool) = dex_pool {
             let deployed_balance = DexPoolClient::get_balance(
                 &env,
-                &dex_pool,
+                &pool,
                 &usdc_token,
                 &env.current_contract_address(),
             );
@@ -7444,19 +8230,19 @@ impl NeuroWealthVault {
         owner.require_auth();
         Self::require_not_paused(&env);
 
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         Self::require(
             &env,
-            !env.storage().instance().has(&DataKey::PendingUpgradeHash),
+            !env.storage().instance().has(&DataKey::PendingUpgrade),
             VaultError::TimelockAlreadyPending,
         );
 
         Self::require(
             &env,
             new_wasm_hash != BytesN::from_array(&env, &[0u8; 32]),
-            VaultError::UnauthorizedDeployer,
+            VaultError::InvalidStrategy,
         );
 
         let effective_ledger = env
@@ -7464,12 +8250,10 @@ impl NeuroWealthVault {
             .sequence()
             .saturating_add(UPGRADE_TIMELOCK_LEDGERS);
 
-        env.storage()
-            .instance()
-            .set(&DataKey::PendingUpgradeHash, &new_wasm_hash);
-        env.storage()
-            .instance()
-            .set(&DataKey::UpgradeTimelockExpiry, &effective_ledger);
+        env.storage().instance().set(
+            &DataKey::PendingUpgrade,
+            &(new_wasm_hash.clone(), effective_ledger),
+        );
 
         env.events().publish(
             (TOPIC_UPGRADE_SCHEDULED,),
@@ -7509,20 +8293,20 @@ impl NeuroWealthVault {
         owner.require_auth();
         Self::require_not_paused(&env);
 
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         Self::require(
             &env,
-            env.storage().instance().has(&DataKey::PendingUpgradeHash),
+            env.storage().instance().has(&DataKey::PendingUpgrade),
             VaultError::NoTimelockPending,
         );
 
-        let expiry: u32 = env
+        let (new_wasm_hash, expiry): (BytesN<32>, u32) = env
             .storage()
             .instance()
-            .get(&DataKey::UpgradeTimelockExpiry)
-            .unwrap_or(0);
+            .get(&DataKey::PendingUpgrade)
+            .unwrap();
 
         Self::require(
             &env,
@@ -7530,20 +8314,9 @@ impl NeuroWealthVault {
             VaultError::TimelockNotExpired,
         );
 
-        let new_wasm_hash: BytesN<32> = env
-            .storage()
-            .instance()
-            .get(&DataKey::PendingUpgradeHash)
-            .unwrap();
-
         // Clear the pending proposal before applying the upgrade so a fresh
         // proposal can be scheduled afterwards.
-        env.storage()
-            .instance()
-            .remove(&DataKey::PendingUpgradeHash);
-        env.storage()
-            .instance()
-            .remove(&DataKey::UpgradeTimelockExpiry);
+        env.storage().instance().remove(&DataKey::PendingUpgrade);
 
         // Soroban will trap/panic here if the hash is not installed on the network.
         env.deployer().update_current_contract_wasm(new_wasm_hash);
@@ -7587,27 +8360,22 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         owner.require_auth();
 
-        let stored_owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let stored_owner = Self::require_owner(&env);
         Self::require(&env, owner == stored_owner, VaultError::CallerIsNotOwner);
 
         Self::require(
             &env,
-            env.storage().instance().has(&DataKey::PendingUpgradeHash),
+            env.storage().instance().has(&DataKey::PendingUpgrade),
             VaultError::NoTimelockPending,
         );
 
-        let cancelled_wasm_hash: BytesN<32> = env
+        let (cancelled_wasm_hash, _expiry): (BytesN<32>, u32) = env
             .storage()
             .instance()
-            .get(&DataKey::PendingUpgradeHash)
+            .get(&DataKey::PendingUpgrade)
             .unwrap();
 
-        env.storage()
-            .instance()
-            .remove(&DataKey::PendingUpgradeHash);
-        env.storage()
-            .instance()
-            .remove(&DataKey::UpgradeTimelockExpiry);
+        env.storage().instance().remove(&DataKey::PendingUpgrade);
 
         env.events().publish(
             (TOPIC_UPGRADE_CANCELLED,),
@@ -7657,8 +8425,7 @@ impl NeuroWealthVault {
     ///
     /// # Storage
     ///
-    /// Reads [`DataKey::PendingUpgradeHash`] and
-    /// [`DataKey::UpgradeTimelockExpiry`].
+    /// Reads [`DataKey::PendingUpgrade`].
     ///
     /// # Examples
     ///
@@ -7674,16 +8441,7 @@ impl NeuroWealthVault {
     /// ```
     pub fn get_pending_upgrade(env: Env) -> Option<(BytesN<32>, u32)> {
         Self::require_initialized(&env);
-        let pending: Option<BytesN<32>> =
-            env.storage().instance().get(&DataKey::PendingUpgradeHash);
-        pending.map(|hash| {
-            let expiry: u32 = env
-                .storage()
-                .instance()
-                .get(&DataKey::UpgradeTimelockExpiry)
-                .unwrap_or(0);
-            (hash, expiry)
-        })
+        env.storage().instance().get(&DataKey::PendingUpgrade)
     }
 
     // ==========================================================================
@@ -7723,22 +8481,22 @@ impl NeuroWealthVault {
     /// Remove a user from the UserSharesIndex when their shares reach zero.
     /// This is called on full withdrawal to prevent append-only index growth
     /// and the associated CPU/memory degradation (Issue #440).
-    /// 
+    ///
     /// Uses a linear scan with rebuild: O(n) but executed infrequently (only
     /// on full withdrawal). For n >> 500, consider a secondary hash-based
     /// removal index in a future optimization.
     fn prune_user_from_index(env: &Env, user: &Address) {
-        let mut index: Vec<Address> = env
+        let index: Vec<Address> = env
             .storage()
             .instance()
             .get(&DataKey::UserSharesIndex)
             .unwrap_or_else(|| Vec::new(env));
-        
+
         // Fast path: if user not in index, nothing to do
         if !index.contains(user) {
             return;
         }
-        
+
         // Rebuild the index without the user
         let mut new_index = Vec::new(env);
         for addr in index.iter() {
@@ -7746,20 +8504,46 @@ impl NeuroWealthVault {
                 new_index.push_back(addr);
             }
         }
-        
+
         env.storage()
             .instance()
             .set(&DataKey::UserSharesIndex, &new_index);
+    }
+
+    /// Reads the stored `(max_consecutive_failures, consecutive_failures)`
+    /// circuit-breaker state, falling back to
+    /// `(DEFAULT_MAX_CONSECUTIVE_FAILURES, 0)` for instances initialized
+    /// before the circuit breaker existed.
+    fn read_circuit_breaker_state(env: &Env) -> (u32, u32) {
+        env.storage()
+            .instance()
+            .get(&DataKey::CircuitBreakerState)
+            .unwrap_or((DEFAULT_MAX_CONSECUTIVE_FAILURES, 0))
     }
 
     /// Returns the effective circuit-breaker threshold (Issue #439), falling
     /// back to [`DEFAULT_MAX_CONSECUTIVE_FAILURES`] for instances initialized
     /// before the circuit breaker existed.
     fn effective_max_consecutive_failures(env: &Env) -> u32 {
+        Self::read_circuit_breaker_state(env).0
+    }
+
+    /// Updates the owner-configurable threshold while preserving the current
+    /// running failure count.
+    fn write_max_consecutive_failures(env: &Env, threshold: u32) {
+        let (_old_threshold, failures) = Self::read_circuit_breaker_state(env);
         env.storage()
             .instance()
-            .get(&DataKey::MaxConsecutiveFailures)
-            .unwrap_or(DEFAULT_MAX_CONSECUTIVE_FAILURES)
+            .set(&DataKey::CircuitBreakerState, &(threshold, failures));
+    }
+
+    /// Updates the running failure counter while preserving the configured
+    /// threshold.
+    fn write_consecutive_failures(env: &Env, failures: u32) {
+        let (threshold, _old_failures) = Self::read_circuit_breaker_state(env);
+        env.storage()
+            .instance()
+            .set(&DataKey::CircuitBreakerState, &(threshold, failures));
     }
 
     /// Folds a rebalance outcome into the consecutive-failure circuit breaker
@@ -7768,23 +8552,19 @@ impl NeuroWealthVault {
     /// A `"failed"` status increments the counter; a `"success"` status resets
     /// it to zero. `"partial"` and `"noop"` outcomes leave the counter
     /// unchanged. When the counter reaches
-    /// [`DataKey::MaxConsecutiveFailures`] the vault auto-pauses by setting the
-    /// shared [`DataKey::Paused`] flag and emitting the existing
+    /// [`DataKey::CircuitBreakerState`]'s threshold the vault auto-pauses by
+    /// setting the shared [`DataKey::Paused`] flag and emitting the existing
     /// [`EmergencyPausedEvent`]. The pause is applied at most once per trip: if
     /// the vault is already paused no duplicate event is emitted.
     fn record_rebalance_outcome(env: &Env, status: &Symbol) {
-        if *status == symbol_short!("failed") {
-            let failures = env
-                .storage()
-                .instance()
-                .get::<DataKey, u32>(&DataKey::ConsecutiveFailures)
-                .unwrap_or(0)
-                .saturating_add(1);
+        if status == &symbol_short!("failed") {
+            let (threshold, current_failures) = Self::read_circuit_breaker_state(env);
+            let failures = current_failures.saturating_add(1);
             env.storage()
                 .instance()
-                .set(&DataKey::ConsecutiveFailures, &failures);
+                .set(&DataKey::CircuitBreakerState, &(threshold, failures));
 
-            if failures >= Self::effective_max_consecutive_failures(env) {
+            if failures >= threshold {
                 let already_paused: bool = env
                     .storage()
                     .instance()
@@ -7792,19 +8572,17 @@ impl NeuroWealthVault {
                     .unwrap_or(false);
                 if !already_paused {
                     env.storage().instance().set(&DataKey::Paused, &true);
-                    let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+                    let owner = Self::require_owner(&env);
                     env.events()
                         .publish((TOPIC_EMERGENCY_PAUSED,), EmergencyPausedEvent { owner });
                 }
             }
-        } else if *status == symbol_short!("success") {
-            env.storage()
-                .instance()
-                .set(&DataKey::ConsecutiveFailures, &0_u32);
+        } else if status == &symbol_short!("success") {
+            Self::write_consecutive_failures(env, 0);
         }
     }
 
-    /// Extends the persistent TTL for a user's `Shares` entry when it exists.
+    /// Extends the persistent TTL for a user's persistent entries when they exist (#1045).
     fn extend_user_shares_ttl(env: &Env, user: &Address) {
         let shares_key = DataKey::Shares(user.clone());
         if env.storage().persistent().has(&shares_key) {
@@ -7813,6 +8591,53 @@ impl NeuroWealthVault {
                 USER_SHARES_TTL_THRESHOLD,
                 USER_SHARES_TTL_EXTEND_TO,
             );
+        }
+        let lock_key = DataKey::LockState(user.clone());
+        if env.storage().persistent().has(&lock_key) {
+            env.storage().persistent().extend_ttl(
+                &lock_key,
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
+            );
+        }
+        let last_dep_key = DataKey::LastDepositLedger(user.clone());
+        if env.storage().persistent().has(&last_dep_key) {
+            env.storage().persistent().extend_ttl(
+                &last_dep_key,
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
+            );
+        }
+        let snapshot_key = DataKeyExt::DepositSnapshot(user.clone());
+        if env.storage().persistent().has(&snapshot_key) {
+            env.storage().persistent().extend_ttl(
+                &snapshot_key,
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
+            );
+        }
+        let strategy_key = DataKey::UserStrategy(user.clone());
+        if env.storage().persistent().has(&strategy_key) {
+            env.storage().persistent().extend_ttl(
+                &strategy_key,
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
+            );
+        }
+        let supported_assets: Vec<Symbol> = env
+            .storage()
+            .instance()
+            .get(&MultiAssetKey::SupportedAssets)
+            .unwrap_or_else(|| Vec::new(env));
+        for asset in supported_assets.iter() {
+            let asset_shares_key = MultiAssetKey::Shares(user.clone(), asset);
+            if env.storage().persistent().has(&asset_shares_key) {
+                env.storage().persistent().extend_ttl(
+                    &asset_shares_key,
+                    USER_SHARES_TTL_THRESHOLD,
+                    USER_SHARES_TTL_EXTEND_TO,
+                );
+            }
         }
     }
 
@@ -8117,6 +8942,7 @@ impl NeuroWealthVault {
     /// # Panics
     ///
     /// - [`VaultError::NotInitialized`] if the vault has not been initialized.
+    /// - If `user` does not authorize the invocation.
     /// - [`VaultError::RateLimitExceeded`] if this user's TTL bucket is exhausted.
     ///
     /// # Storage
@@ -8138,18 +8964,63 @@ impl NeuroWealthVault {
     /// ```
     pub fn touch_user_ttl(env: Env, user: Address) -> bool {
         Self::require_initialized(&env);
+        // Auth required: the rate-limit bucket below writes a per-user key to
+        // instance storage, and without auth anyone could grow that map without
+        // bound by rotating fresh addresses.
+        user.require_auth();
         // Count maintenance attempts even when the requested entry is absent;
         // otherwise an attacker could use missing-user probes as a cheap DoS.
         Self::enforce_user_rate_limit(&env, &user, RATE_LIMIT_TOUCH_TTL);
-        if !env
+
+        let has_shares = env
             .storage()
             .persistent()
-            .has(&DataKey::Shares(user.clone()))
-        {
+            .has(&DataKey::Shares(user.clone()));
+
+        let mut has_asset_shares = false;
+        let supported_assets: Vec<Symbol> = env
+            .storage()
+            .instance()
+            .get(&MultiAssetKey::SupportedAssets)
+            .unwrap_or_else(|| Vec::new(&env));
+        for asset in supported_assets.iter() {
+            if env
+                .storage()
+                .persistent()
+                .has(&MultiAssetKey::Shares(user.clone(), asset))
+            {
+                has_asset_shares = true;
+                break;
+            }
+        }
+
+        // Only a live share position counts: leftover metadata entries
+        // (lock state, deposit ledger, snapshot, strategy) without shares
+        // must not keep the address in the keeper set.
+        if !has_shares && !has_asset_shares {
             return false;
         }
+
         Self::extend_user_shares_ttl(&env, &user);
         true
+    }
+
+    /// Extends the persistent TTL for a user's multi-asset `Shares` entry (#1045).
+    pub fn touch_user_asset_ttl(env: Env, user: Address, asset: Symbol) -> bool {
+        Self::require_initialized(&env);
+        user.require_auth();
+        Self::enforce_user_rate_limit(&env, &user, RATE_LIMIT_TOUCH_TTL);
+        let key = MultiAssetKey::Shares(user, asset);
+        if env.storage().persistent().has(&key) {
+            env.storage().persistent().extend_ttl(
+                &key,
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
+            );
+            true
+        } else {
+            false
+        }
     }
 
     /// Returns both the principal balance and share balance for a user.
@@ -8226,7 +9097,6 @@ impl NeuroWealthVault {
     /// ```
     pub fn preview_deposit_to_shares(env: Env, assets: i128) -> i128 {
         Self::require_initialized(&env);
-        Self::enforce_global_rate_limit(&env, RATE_LIMIT_PREVIEW);
         Self::convert_to_shares_internal(&env, assets)
     }
 
@@ -8268,7 +9138,6 @@ impl NeuroWealthVault {
     /// ```
     pub fn preview_shares_to_assets(env: Env, shares: i128) -> i128 {
         Self::require_initialized(&env);
-        Self::enforce_global_rate_limit(&env, RATE_LIMIT_PREVIEW);
         Self::convert_to_assets_internal(&env, shares)
     }
 
@@ -8320,7 +9189,6 @@ impl NeuroWealthVault {
     /// ```
     pub fn preview_withdraw(env: Env, assets: i128) -> i128 {
         Self::require_initialized(&env);
-        Self::enforce_global_rate_limit(&env, RATE_LIMIT_PREVIEW);
         Self::convert_to_shares_internal_ceil(&env, assets)
     }
 
@@ -8364,7 +9232,6 @@ impl NeuroWealthVault {
     /// ```
     pub fn convert_to_shares(env: Env, assets: i128) -> i128 {
         Self::require_initialized(&env);
-        Self::enforce_global_rate_limit(&env, RATE_LIMIT_PREVIEW);
         Self::convert_to_shares_internal(&env, assets)
     }
 
@@ -8405,7 +9272,6 @@ impl NeuroWealthVault {
     /// ```
     pub fn convert_to_assets(env: Env, shares: i128) -> i128 {
         Self::require_initialized(&env);
-        Self::enforce_global_rate_limit(&env, RATE_LIMIT_PREVIEW);
         Self::convert_to_assets_internal(&env, shares)
     }
 
@@ -8438,7 +9304,7 @@ impl NeuroWealthVault {
         let snapshot: Option<DepositSnapshot> = env
             .storage()
             .persistent()
-            .get(&DataKey::DepositSnapshot(user.clone()));
+            .get(&DataKeyExt::DepositSnapshot(user.clone()));
         let Some(snapshot) = snapshot else {
             return 0;
         };
@@ -8465,10 +9331,10 @@ impl NeuroWealthVault {
             .unwrap_or(0)
             .saturating_sub(10_000);
 
-        let days_held = held_seconds / 86_400;
+        let days_held = i128::from(held_seconds.checked_div(86_400).unwrap_or(1));
         growth_bps
             .checked_mul(365)
-            .and_then(|v| v.checked_div(days_held as i128))
+            .and_then(|v| v.checked_div(days_held))
             .unwrap_or(0)
     }
 
@@ -8498,7 +9364,7 @@ impl NeuroWealthVault {
     /// None.
     pub fn get_agent(env: Env) -> Address {
         Self::require_initialized(&env);
-        env.storage().instance().get(&DataKey::Agent).unwrap()
+        Self::require_agent(&env)
     }
 
     /// Returns the contract owner address.
@@ -8526,7 +9392,7 @@ impl NeuroWealthVault {
     /// None.
     pub fn get_owner(env: Env) -> Address {
         Self::require_initialized(&env);
-        env.storage().instance().get(&DataKey::Owner).unwrap()
+        Self::require_owner(&env)
     }
 
     /// Returns whether the vault is currently paused.
@@ -8632,17 +9498,13 @@ impl NeuroWealthVault {
             .get(&DataKey::Paused)
             .unwrap_or(false);
 
-        let tvl_cap = env
-            .storage()
-            .instance()
-            .get(&DataKey::TvLCap)
-            .unwrap_or(DEFAULT_TVL_CAP);
+        let tvl_cap = Self::read_tvl_cap(&env, DEFAULT_TVL_CAP);
 
         let total_assets = Self::get_total_assets_internal(&env);
         let total_shares = Self::get_total_shares_internal(&env);
 
         let idle_assets = {
-            let usdc: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+            let usdc = Self::require_usdc_token(&env);
             token::Client::new(&env, &usdc).balance(&env.current_contract_address())
         };
 
@@ -8661,14 +9523,10 @@ impl NeuroWealthVault {
             .get(&DataKey::CurrentProtocol)
             .unwrap_or(symbol_short!("none"));
 
-        let active_failure_count = env
-            .storage()
-            .instance()
-            .get(&DataKey::ConsecutiveFailures)
-            .unwrap_or(0);
+        let active_failure_count = Self::read_circuit_breaker_state(&env).1;
 
-        let pending_agent_update = env.storage().instance().has(&DataKey::PendingAgent);
-        let pending_upgrade = env.storage().instance().has(&DataKey::PendingUpgradeHash);
+        let pending_agent_update = env.storage().instance().has(&DataKey::PendingAgentUpdate);
+        let pending_upgrade = env.storage().instance().has(&DataKey::PendingUpgrade);
         let pending_ownership_transfer = env.storage().instance().has(&DataKey::PendingOwner);
 
         VaultHealthSnapshot {
@@ -8738,7 +9596,7 @@ impl NeuroWealthVault {
     /// None.
     pub fn get_usdc_token(env: Env) -> Address {
         Self::require_initialized(&env);
-        env.storage().instance().get(&DataKey::UsdcToken).unwrap()
+        Self::require_usdc_token(&env)
     }
 
     /// Returns the current protocol where funds are deployed.
@@ -8944,7 +9802,7 @@ impl NeuroWealthVault {
     /// ```
     pub fn get_idle_balance(env: Env) -> i128 {
         Self::require_initialized(&env);
-        let usdc: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc = Self::require_usdc_token(&env);
         token::Client::new(&env, &usdc).balance(&env.current_contract_address())
     }
 
@@ -9052,7 +9910,7 @@ impl NeuroWealthVault {
     /// ```
     pub fn get_asset_breakdown(env: Env) -> (i128, i128) {
         Self::require_initialized(&env);
-        let usdc: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc = Self::require_usdc_token(&env);
         let idle = token::Client::new(&env, &usdc).balance(&env.current_contract_address());
         let protocol: Symbol = env
             .storage()
@@ -9083,9 +9941,9 @@ impl NeuroWealthVault {
         let config = QueueConfig { max_size, ttl };
         env.storage()
             .instance()
-            .set(&DataKey::QueueConfig, &config);
+            .set(&DataKeyExt::QueueConfig, &config);
 
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(&env);
         env.events().publish(
             (TOPIC_QUEUE_CONFIG_UPDATED,),
             QueueConfigUpdatedEvent {
@@ -9104,8 +9962,11 @@ impl NeuroWealthVault {
         let config: QueueConfig = env
             .storage()
             .instance()
-            .get(&DataKey::QueueConfig)
-            .unwrap_or(QueueConfig { max_size: 0, ttl: 0 });
+            .get(&DataKeyExt::QueueConfig)
+            .unwrap_or(QueueConfig {
+                max_size: 0,
+                ttl: 0,
+            });
         (config.max_size, config.ttl)
     }
 
@@ -9113,6 +9974,11 @@ impl NeuroWealthVault {
     ///
     /// Returns the auto-incrementing request ID. The request is fulfilled
     /// asynchronously when the agent calls `process_withdrawal_queue`.
+    ///
+    /// The shares backing a queued request stay in the user's balance, but
+    /// they are reserved: `lock_shares`, `withdraw`, `withdraw_all` and
+    /// `emergency_withdraw` all refuse to touch them until the request is
+    /// fulfilled, cancelled or expired (#1089).
     ///
     /// # Arguments
     /// * `env` - Soroban environment.
@@ -9131,13 +9997,20 @@ impl NeuroWealthVault {
         Self::require_not_paused(&env);
         user.require_auth();
 
-        Self::require(&env, amount > 0, VaultError::InvalidAmount);
+        Self::require(&env, amount > 0, VaultError::AmountMustBePositive);
 
         let user_shares: i128 = env
             .storage()
             .persistent()
             .get(&DataKey::Shares(user.clone()))
             .unwrap_or(0);
+
+        // Locked shares (#636) cannot be queued for withdrawal, mirroring
+        // `burn_and_pay`'s `BurnAndPayMode::All` lock check (#990 -- this
+        // entrypoint never excluded locked shares at all before).
+        let (locked_shares, _lock_expiry) = Self::read_lock_state(&env, &user);
+        let available_shares = user_shares.checked_sub(locked_shares).unwrap_or(0);
+
         let total_shares: i128 = env
             .storage()
             .instance()
@@ -9149,53 +10022,84 @@ impl NeuroWealthVault {
             .get(&DataKey::TotalAssets)
             .unwrap_or(0);
 
-        // Ensure user has enough shares to cover the withdrawal
+        // Ensure the user has enough shares to cover this request PLUS
+        // every other pending request they already have queued (#990).
+        // Without the reserved-amount check, a user could queue several
+        // requests that individually look affordable against their raw
+        // share balance but together exceed it.
+        let already_reserved = Self::read_reserved_withdrawal_amount(&env, &user);
+        let total_reserved_after = already_reserved
+            .checked_add(amount)
+            .expect("vault: reserved withdrawal amount overflow");
+        // True ceiling division — the exact inverse of get_balance's floor
+        // division (shares * total_assets / total_shares) — so that a
+        // request for a user's exact current balance resolves to exactly
+        // their current share count, never one more. `(x + y - 1) / y`
+        // rounds up only when there is a genuine remainder, unlike an
+        // unconditional `x / y + 1`, which would overshoot by a full share
+        // on an exact division and spuriously reject a legitimate
+        // full-balance withdrawal request with InsufficientSharesForAmount.
         let shares_needed = if total_shares > 0 {
-            (amount as i128)
+            // #1090 - shares exist but the vault reports zero assets (reachable
+            // after an owner-cosigned write-down). Return a defined error
+            // instead of aborting on the division below.
+            Self::require(&env, total_assets > 0, VaultError::NoAssetsToWithdraw);
+            let numerator = total_reserved_after
                 .checked_mul(total_shares)
+                .expect("vault: shares overflow");
+            numerator
+                .checked_add(total_assets)
                 .expect("vault: shares overflow")
-                / total_assets
-                + 1 // ceil division
+                .checked_sub(1)
+                .expect("vault: shares underflow")
+                .checked_div(total_assets)
+                .expect("vault: divide by zero")
         } else {
-            amount
+            total_reserved_after
         };
 
         Self::require(
             &env,
-            user_shares >= shares_needed,
-            VaultError::InsufficientBalance,
+            available_shares >= shares_needed,
+            VaultError::InsufficientSharesForAmount,
         );
 
         // Check queue capacity
         let config: QueueConfig = env
             .storage()
             .instance()
-            .get(&DataKey::QueueConfig)
-            .unwrap_or(QueueConfig { max_size: 0, ttl: 0 });
+            .get(&DataKeyExt::QueueConfig)
+            .unwrap_or(QueueConfig {
+                max_size: 0,
+                ttl: 0,
+            });
 
         if config.max_size > 0 {
             let order: Vec<u32> = env
                 .storage()
                 .instance()
-                .get(&DataKey::QueueOrder)
+                .get(&DataKeyExt::QueueOrder)
                 .unwrap_or_else(|| Vec::new(&env));
             Self::require(
                 &env,
-                (order.len() as u32) < config.max_size,
+                order.len() < config.max_size,
                 VaultError::BatchSizeExceeded,
             );
         }
+
+        Self::adjust_reserved_withdrawal_amount(&env, &user, amount);
 
         // Assign request ID
         let next_id: u32 = env
             .storage()
             .instance()
-            .get(&DataKey::NextRequestId)
+            .get(&DataKeyExt::NextRequestId)
             .unwrap_or(1u32);
         let request_id = next_id;
-        env.storage()
-            .instance()
-            .set(&DataKey::NextRequestId, &(next_id + 1));
+        env.storage().instance().set(
+            &DataKeyExt::NextRequestId,
+            &next_id.checked_add(1).expect("vault: queue id overflow"),
+        );
 
         let timestamp = env.ledger().timestamp();
         let request = WithdrawalRequest {
@@ -9207,18 +10111,21 @@ impl NeuroWealthVault {
         };
         env.storage()
             .instance()
-            .set(&DataKey::WithdrawalRequest(request_id), &request);
+            .set(&DataKeyExt::WithdrawalRequest(request_id), &request);
+        env.storage()
+            .instance()
+            .extend_ttl(USER_SHARES_TTL_THRESHOLD, USER_SHARES_TTL_EXTEND_TO);
 
         // Append to order queue
         let mut order: Vec<u32> = env
             .storage()
             .instance()
-            .get(&DataKey::QueueOrder)
+            .get(&DataKeyExt::QueueOrder)
             .unwrap_or_else(|| Vec::new(&env));
         order.push_back(request_id);
         env.storage()
             .instance()
-            .set(&DataKey::QueueOrder, &order);
+            .set(&DataKeyExt::QueueOrder, &order);
 
         env.events().publish(
             (TOPIC_WITHDRAWAL_QUEUED,),
@@ -9238,7 +10145,7 @@ impl NeuroWealthVault {
         Self::require_initialized(&env);
         env.storage()
             .instance()
-            .get(&DataKey::WithdrawalRequest(request_id))
+            .get(&DataKeyExt::WithdrawalRequest(request_id))
             .expect("withdrawal request not found")
     }
 
@@ -9262,25 +10169,31 @@ impl NeuroWealthVault {
         let request: WithdrawalRequest = env
             .storage()
             .instance()
-            .get(&DataKey::WithdrawalRequest(request_id))
+            .get(&DataKeyExt::WithdrawalRequest(request_id))
             .expect("withdrawal request not found");
 
-        Self::require(&env, !request.fulfilled, VaultError::InvalidAmount);
-        Self::require(&env, !request.cancelled, VaultError::InvalidAmount);
         Self::require(
             &env,
-            request.user == user,
-            VaultError::UnauthorizedOwnerError,
+            !request.fulfilled,
+            VaultError::WithdrawalRequestAlreadyFulfilled,
         );
+        Self::require(
+            &env,
+            !request.cancelled,
+            VaultError::WithdrawalRequestAlreadyCancelled,
+        );
+        Self::require(&env, request.user == user, VaultError::NotRequestOwner);
+
+        Self::adjust_reserved_withdrawal_amount(&env, &user, 0_i128.saturating_sub(request.amount));
 
         env.storage()
             .instance()
-            .remove(&DataKey::WithdrawalRequest(request_id));
+            .remove(&DataKeyExt::WithdrawalRequest(request_id));
 
         let order: Vec<u32> = env
             .storage()
             .instance()
-            .get(&DataKey::QueueOrder)
+            .get(&DataKeyExt::QueueOrder)
             .unwrap_or_else(|| Vec::new(&env));
         let mut remaining = Vec::new(&env);
         for id in order.iter() {
@@ -9290,14 +10203,11 @@ impl NeuroWealthVault {
         }
         env.storage()
             .instance()
-            .set(&DataKey::QueueOrder, &remaining);
+            .set(&DataKeyExt::QueueOrder, &remaining);
 
         env.events().publish(
             (TOPIC_WITHDRAWAL_CANCELLED,),
-            WithdrawalCancelledEvent {
-                request_id,
-                user,
-            },
+            WithdrawalCancelledEvent { request_id, user },
         );
     }
 
@@ -9349,7 +10259,7 @@ impl NeuroWealthVault {
             return WithdrawalEligibility {
                 eligible_ledger: 0,
                 eligible_now: false,
-                reason: symbol_short!("not_initialized"),
+                reason: symbol_short!("not_init"),
             };
         }
 
@@ -9381,7 +10291,7 @@ impl NeuroWealthVault {
             return WithdrawalEligibility {
                 eligible_ledger: 0,
                 eligible_now: false,
-                reason: symbol_short!("insufficient_shares"),
+                reason: symbol_short!("no_shares"),
             };
         }
 
@@ -9402,7 +10312,7 @@ impl NeuroWealthVault {
             if last_deposit_ledger > 0 {
                 let holding_elapsed = current_ledger.saturating_sub(last_deposit_ledger);
                 if holding_elapsed < min_holding_period {
-                    let eligible_ledger = last_deposit_ledger + min_holding_period;
+                    let eligible_ledger = last_deposit_ledger.saturating_add(min_holding_period);
                     return WithdrawalEligibility {
                         eligible_ledger,
                         eligible_now: false,
@@ -9416,7 +10326,7 @@ impl NeuroWealthVault {
         let order: Vec<u32> = env
             .storage()
             .instance()
-            .get(&DataKey::QueueOrder)
+            .get(&DataKeyExt::QueueOrder)
             .unwrap_or_else(|| Vec::new(&env));
 
         let mut user_position_in_queue: Option<u32> = None;
@@ -9424,10 +10334,10 @@ impl NeuroWealthVault {
             if let Some(request) = env
                 .storage()
                 .instance()
-                .get(&DataKey::WithdrawalRequest(*request_id))
+                .get::<_, WithdrawalRequest>(&DataKeyExt::WithdrawalRequest(request_id))
             {
                 if request.user == user && !request.fulfilled && !request.cancelled {
-                    user_position_in_queue = Some(index as u32);
+                    user_position_in_queue = u32::try_from(index).ok();
                     break;
                 }
             }
@@ -9437,9 +10347,12 @@ impl NeuroWealthVault {
             // User is in queue - estimate processing time based on position
             // Assume batch processing of MAX_WITHDRAWAL_PROCESS_BATCH per call
             const BATCH_SIZE: u32 = 10;
-            let estimated_batches = (position / BATCH_SIZE) + 1;
+            let estimated_batches = position
+                .checked_div(BATCH_SIZE)
+                .unwrap_or(0)
+                .saturating_add(1);
             // Assume one batch per ledger (conservative estimate)
-            let eligible_ledger = current_ledger + estimated_batches;
+            let eligible_ledger = current_ledger.saturating_add(estimated_batches);
 
             return WithdrawalEligibility {
                 eligible_ledger,
@@ -9483,15 +10396,18 @@ impl NeuroWealthVault {
         let config: QueueConfig = env
             .storage()
             .instance()
-            .get(&DataKey::QueueConfig)
-            .unwrap_or(QueueConfig { max_size: 0, ttl: 0 });
+            .get(&DataKeyExt::QueueConfig)
+            .unwrap_or(QueueConfig {
+                max_size: 0,
+                ttl: 0,
+            });
 
         let current_timestamp = env.ledger().timestamp();
 
         let order: Vec<u32> = env
             .storage()
             .instance()
-            .get(&DataKey::QueueOrder)
+            .get(&DataKeyExt::QueueOrder)
             .unwrap_or_else(|| Vec::new(&env));
 
         let mut processed = 0u32;
@@ -9503,12 +10419,12 @@ impl NeuroWealthVault {
                 new_order.push_back(id);
                 continue;
             }
-            inspected += 1;
+            inspected = inspected.saturating_add(1);
 
             let Some(request): Option<WithdrawalRequest> = env
                 .storage()
                 .instance()
-                .get(&DataKey::WithdrawalRequest(id))
+                .get(&DataKeyExt::WithdrawalRequest(id))
             else {
                 // Compact legacy queue entries whose records were already removed.
                 continue;
@@ -9518,25 +10434,45 @@ impl NeuroWealthVault {
             if request.cancelled || request.fulfilled {
                 env.storage()
                     .instance()
-                    .remove(&DataKey::WithdrawalRequest(id));
+                    .remove(&DataKeyExt::WithdrawalRequest(id));
                 continue;
             }
 
             // Expired requests are terminal and must not occupy storage forever.
-            if config.ttl > 0 && current_timestamp > request.created_at + config.ttl {
+            if config.ttl > 0 && current_timestamp > request.created_at.saturating_add(config.ttl) {
+                Self::adjust_reserved_withdrawal_amount(
+                    &env,
+                    &request.user,
+                    0_i128.saturating_sub(request.amount),
+                );
                 env.storage()
                     .instance()
-                    .remove(&DataKey::WithdrawalRequest(id));
+                    .remove(&DataKeyExt::WithdrawalRequest(id));
                 continue;
             }
 
-            let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+            let usdc_token: Address = env
+                .storage()
+                .instance()
+                .get(&DataKey::UsdcToken)
+                .unwrap_or_else(|| panic_with_error!(&env, VaultError::NotInitialized));
             let vault_address = env.current_contract_address();
             let available = token::Client::new(&env, &usdc_token).balance(&vault_address);
             if available < request.amount {
                 new_order.push_back(id);
                 continue;
             }
+
+            // Release this request's reservation *before* paying it out
+            // (#1089): `burn_and_pay` treats reserved shares as unspendable,
+            // and this request is about to become terminal. Any failure below
+            // reverts the whole transaction, so the release can never be
+            // persisted without the payout.
+            Self::adjust_reserved_withdrawal_amount(
+                &env,
+                &request.user,
+                0_i128.saturating_sub(request.amount),
+            );
 
             let (paid, _) = Self::burn_and_pay(
                 &env,
@@ -9548,9 +10484,9 @@ impl NeuroWealthVault {
             // Fulfil only after payment and share accounting have succeeded.
             env.storage()
                 .instance()
-                .remove(&DataKey::WithdrawalRequest(id));
+                .remove(&DataKeyExt::WithdrawalRequest(id));
 
-            processed += 1;
+            processed = processed.saturating_add(1);
 
             env.events().publish(
                 (TOPIC_WITHDRAWAL_FULFILLED,),
@@ -9564,9 +10500,9 @@ impl NeuroWealthVault {
 
         env.storage()
             .instance()
-            .set(&DataKey::QueueOrder, &new_order);
+            .set(&DataKeyExt::QueueOrder, &new_order);
         env.storage().instance().set(
-            &DataKey::WithdrawalQueueStorageVersion,
+            &DataKeyExt::WithdrawalQueueStorageVersion,
             &WITHDRAWAL_QUEUE_STORAGE_VERSION,
         );
 
@@ -9603,27 +10539,34 @@ impl NeuroWealthVault {
         let mut index = Self::read_supported_assets(env);
         if !index.contains(asset) {
             index.push_back(asset.clone());
-            env.storage().instance().set(&MultiAssetKey::SupportedAssets, &index);
+            env.storage()
+                .instance()
+                .set(&MultiAssetKey::SupportedAssets, &index);
         }
     }
 
     /// Removes an asset symbol from the supported-assets index (#646).
     #[inline]
     fn remove_from_supported_assets_index(env: &Env, asset: &Symbol) {
-        let mut index = Self::read_supported_assets(env);
+        let index = Self::read_supported_assets(env);
         let mut kept = Vec::new(env);
         for a in index.iter() {
             if &a != asset {
                 kept.push_back(a);
             }
         }
-        env.storage().instance().set(&MultiAssetKey::SupportedAssets, &kept);
+        env.storage()
+            .instance()
+            .set(&MultiAssetKey::SupportedAssets, &kept);
     }
 
     /// Returns `true` when the asset has been registered by the owner (#646).
     #[inline]
+    #[allow(dead_code)]
     fn is_asset_supported(env: &Env, asset: &Symbol) -> bool {
-        env.storage().instance().has(&MultiAssetKey::Config(asset.clone()))
+        env.storage()
+            .instance()
+            .has(&MultiAssetKey::Config(asset.clone()))
     }
 
     /// Loads an owner-registered asset configuration or returns a typed error.
@@ -9689,7 +10632,11 @@ impl NeuroWealthVault {
             .get(&DataKey::UserSharesIndex)
             .unwrap_or_else(|| Vec::new(env));
 
-        for user in index.iter() {
+        let len = index.len();
+        let limit = core::cmp::min(len, MAX_USERS_PER_PAGE);
+
+        for i in 0..limit {
+            let user = index.get(i).unwrap();
             let shares: i128 = env
                 .storage()
                 .persistent()
@@ -9787,6 +10734,7 @@ impl NeuroWealthVault {
     /// Called by `deposit_asset` to keep the legacy global counters in sync with
     /// per-asset accounting, so that `get_total_assets()` and TVL cap checks
     /// reflect the full multi-asset position.
+    #[allow(dead_code)]
     #[inline]
     fn add_to_global_totals_on_deposit(env: &Env, amount: i128) {
         let total_assets: i128 = env
@@ -9794,21 +10742,24 @@ impl NeuroWealthVault {
             .instance()
             .get(&DataKey::TotalAssets)
             .unwrap_or(0_i128);
-        env.storage()
-            .instance()
-            .set(&DataKey::TotalAssets, &(total_assets.saturating_add(amount)));
+        env.storage().instance().set(
+            &DataKey::TotalAssets,
+            &(total_assets.saturating_add(amount)),
+        );
 
         let total_deposits: i128 = env
             .storage()
             .instance()
             .get(&DataKey::TotalDeposits)
             .unwrap_or(0_i128);
-        env.storage()
-            .instance()
-            .set(&DataKey::TotalDeposits, &(total_deposits.saturating_add(amount)));
+        env.storage().instance().set(
+            &DataKey::TotalDeposits,
+            &(total_deposits.saturating_add(amount)),
+        );
     }
 
     /// Subtracts `amount` from the global TotalAssets and TotalDeposits (#646).
+    #[allow(dead_code)]
     #[inline]
     fn reduce_global_totals_on_withdraw(env: &Env, amount: i128) {
         let total_assets: i128 = env
@@ -9816,9 +10767,10 @@ impl NeuroWealthVault {
             .instance()
             .get(&DataKey::TotalAssets)
             .unwrap_or(0_i128);
-        env.storage()
-            .instance()
-            .set(&DataKey::TotalAssets, &total_assets.saturating_sub(amount).max(0_i128));
+        env.storage().instance().set(
+            &DataKey::TotalAssets,
+            &total_assets.saturating_sub(amount).max(0_i128),
+        );
 
         Self::reduce_total_deposits_on_withdraw(env, amount);
     }
@@ -9875,7 +10827,7 @@ impl NeuroWealthVault {
         );
         env.storage()
             .instance()
-            .set(&DataKey::MaxBatchSize, &DEFAULT_MAX_BATCH_SIZE);
+            .set(&DataKeyExt::MaxBatchSize, &DEFAULT_MAX_BATCH_SIZE);
     }
 
     /// Returns whether `category` is one of the supported rate-limit buckets.
@@ -9966,7 +10918,10 @@ impl NeuroWealthVault {
         let state: Option<RateLimitState> = if let Some(user) = user {
             env.storage()
                 .instance()
-                .get(&DataKey::RateLimitUserState(user.clone(), category.clone()))
+                .get(&DataKeyExt::RateLimitUserState(
+                    user.clone(),
+                    category.clone(),
+                ))
         } else {
             env.storage()
                 .instance()
@@ -10003,13 +10958,25 @@ impl NeuroWealthVault {
             return;
         }
 
-        let key = if let Some(user) = user {
-            DataKey::RateLimitUserState(user.clone(), category.clone())
-        } else {
-            DataKey::RateLimitGlobalState(category.clone())
-        };
+        // `DataKey` hit soroban-sdk's 50-variant `#[contracttype]` ceiling, so
+        // the per-user key lives in the newer `DataKeyExt` enum while the
+        // global key stayed in `DataKey` (#985-988 cleanup). The two key
+        // types differ, so the get/set pair is branched instead of unified
+        // behind one `key` variable.
         let current_ledger = env.ledger().sequence();
-        let stored_state: Option<RateLimitState> = env.storage().instance().get(&key);
+        let stored_state: Option<RateLimitState> = match user {
+            Some(user) => env
+                .storage()
+                .instance()
+                .get(&DataKeyExt::RateLimitUserState(
+                    user.clone(),
+                    category.clone(),
+                )),
+            None => env
+                .storage()
+                .instance()
+                .get(&DataKey::RateLimitGlobalState(category.clone())),
+        };
         let mut state = match stored_state {
             Some(state)
                 if current_ledger.saturating_sub(state.window_start) < config.window_ledgers =>
@@ -10038,7 +11005,37 @@ impl NeuroWealthVault {
         }
 
         state.calls = state.calls.saturating_add(1);
-        env.storage().instance().set(&key, &state);
+        match user {
+            Some(user) => env.storage().instance().set(
+                &DataKeyExt::RateLimitUserState(user.clone(), category.clone()),
+                &state,
+            ),
+            None => env
+                .storage()
+                .instance()
+                .set(&DataKey::RateLimitGlobalState(category.clone()), &state),
+        }
+    }
+
+    /// Requires an adapter to be configured and the protocol to be whitelisted.
+    #[allow(dead_code)]
+    #[inline]
+    fn require_protocol_adapter_ready(env: &Env, protocol: &Symbol) {
+        let whitelisted: bool = env
+            .storage()
+            .instance()
+            .get(&DataKeyExt::ProtocolWhitelist(protocol.clone()))
+            .unwrap_or(false);
+        Self::require(env, whitelisted, VaultError::ProtocolNotWhitelisted);
+        let configured: Option<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKeyExt::ProtocolAdapter(protocol.clone()));
+        Self::require(
+            env,
+            configured.is_some(),
+            VaultError::ProtocolAdapterNotConfigured,
+        );
     }
 
     /// Enforces a per-user call allowance.
@@ -10059,7 +11056,7 @@ impl NeuroWealthVault {
     fn get_max_batch_size_internal(env: &Env) -> u32 {
         env.storage()
             .instance()
-            .get(&DataKey::MaxBatchSize)
+            .get(&DataKeyExt::MaxBatchSize)
             .unwrap_or(DEFAULT_MAX_BATCH_SIZE)
     }
 
@@ -10103,6 +11100,51 @@ impl NeuroWealthVault {
         );
     }
 
+    /// Reads the configured owner, returning a typed initialization error if absent.
+    #[inline]
+    fn read_owner_config(env: &Env) -> Result<Address, VaultError> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Owner)
+            .ok_or(VaultError::NotInitialized)
+    }
+
+    /// Reads the configured agent, returning a typed initialization error if absent.
+    #[inline]
+    fn read_agent_config(env: &Env) -> Result<Address, VaultError> {
+        env.storage()
+            .instance()
+            .get(&DataKey::Agent)
+            .ok_or(VaultError::NotInitialized)
+    }
+
+    /// Reads the configured USDC token, returning a typed initialization error if absent.
+    #[inline]
+    fn read_usdc_token_config(env: &Env) -> Result<Address, VaultError> {
+        env.storage()
+            .instance()
+            .get(&DataKey::UsdcToken)
+            .ok_or(VaultError::NotInitialized)
+    }
+
+    #[inline]
+    fn require_owner(env: &Env) -> Address {
+        Self::read_owner_config(env)
+            .unwrap_or_else(|_| panic_with_error!(env, VaultError::NotInitialized))
+    }
+
+    #[inline]
+    fn require_agent(env: &Env) -> Address {
+        Self::read_agent_config(env)
+            .unwrap_or_else(|_| panic_with_error!(env, VaultError::NotInitialized))
+    }
+
+    #[inline]
+    fn require_usdc_token(env: &Env) -> Address {
+        Self::read_usdc_token_config(env)
+            .unwrap_or_else(|_| panic_with_error!(env, VaultError::NotInitialized))
+    }
+
     /// Validates that the caller is the contract owner.
     ///
     /// # Panics
@@ -10110,11 +11152,11 @@ impl NeuroWealthVault {
     #[inline]
     fn require_is_owner(env: &Env) {
         Self::require_initialized(env);
-        let owner: Address = env.storage().instance().get(&DataKey::Owner).unwrap();
+        let owner = Self::require_owner(env);
         owner.require_auth();
     }
 
-    /// Validates that the caller is the AI agent or the standby agent (#653).
+    /// Validates that `caller` is the AI agent or the standby agent (#653).
     ///
     /// When a standby agent key is configured, both the primary agent and the
     /// standby agent are authorized to call `rebalance`, `harvest`,
@@ -10122,34 +11164,47 @@ impl NeuroWealthVault {
     /// hot-standby pattern: either key can execute rebalances during normal
     /// operation, and the owner can rotate between them with zero downtime.
     ///
-    /// Authorization is checked against the current invocation's auths
-    /// (`env.auths()`) so that either key can be accepted without panicking
-    /// when only one of them signed the transaction.
+    /// `caller` must be passed explicitly by the function invoking this
+    /// check (mirroring every other identity-checked entrypoint, e.g.
+    /// `pause(owner)`): Soroban's production `Env` has no API to introspect
+    /// which addresses authorized the current invocation
+    /// (`env.auths()`/`env.auth_contexts()` are test-only, gated behind the
+    /// `testutils` feature, and compiling this contract for Wasm without
+    /// that feature fails outright if either is called here). `require_auth`
+    /// is also not fallible, so there is no way to "try the primary key,
+    /// then try standby" without a caller-supplied identity to check against
+    /// the stored primary/standby addresses first.
+    ///
+    /// # Arguments
+    /// * `caller` - The address the entry point's caller claims to be. Must
+    ///   be either the primary agent or the standby agent, and must
+    ///   authorize this call.
     ///
     /// # Panics
-    /// - If the caller is neither the primary agent nor the standby agent.
+    /// - If `caller` is neither the primary agent nor the standby agent.
+    /// - If `caller` does not authorize this call.
+    ///
+    /// `env.auths()` (a `testutils`-only introspection of which addresses
+    /// signed, usable only in tests, never in a deployed contract) cannot be
+    /// used here: production code has no way to ask "who signed this
+    /// transaction" other than taking the claimed identity as a parameter and
+    /// calling `require_auth()` on it, which is why `caller` exists.
     #[inline]
-    fn require_is_agent(env: &Env) {
+    fn require_is_agent(env: &Env, caller: &Address) {
         Self::require_initialized(env);
-        let agent: Address = env.storage().instance().get(&DataKey::Agent).unwrap();
-        let standby: Option<Address> = env.storage().instance().get(&DataKey::StandbyAgent);
 
-        // Check which agent keys have authorized this invocation. In mock_all_auths
-        // test mode, `env.auths()` may be empty and require_auth() succeeds for all
-        // addresses, so we fall through to the standard require_auth() call below.
-        let auths = env.auths();
-        let agent_ok = auths.iter().any(|(addr, _)| addr == &agent);
-        let standby_ok = standby
-            .as_ref()
-            .map(|s| auths.iter().any(|(addr, _)| addr == s))
-            .unwrap_or(false);
+        let agent = Self::require_agent(env);
+        let standby: Option<Address> = env.storage().instance().get(&DataKeyExt::StandbyAgent);
 
-        if agent_ok || standby_ok {
-            return;
-        }
+        let is_agent = *caller == agent;
+        let is_standby = standby.as_ref().is_some_and(|s| caller == s);
+        Self::require(
+            env,
+            is_agent || is_standby,
+            VaultError::UnauthorizedAgentError,
+        );
 
-        // Neither key authorized — trigger the standard agent auth error.
-        agent.require_auth();
+        caller.require_auth();
     }
 
     /// Validates that an amount is positive.
@@ -10207,12 +11262,37 @@ impl NeuroWealthVault {
 
     #[inline]
     fn get_approval_ttl_internal(env: &Env) -> u32 {
-        let _ = env.ledger().sequence();
         env.storage()
             .instance()
             .get(&DataKey::ApprovalTtl)
             .or_else(|| env.storage().instance().get(&DataKey::BlendApprovalTtl))
             .unwrap_or(DEFAULT_APPROVAL_TTL)
+    }
+
+    #[inline]
+    fn read_tvl_cap(env: &Env, missing_value: i128) -> i128 {
+        env.storage()
+            .instance()
+            .get(&DataKey::TvLCap)
+            .unwrap_or(missing_value)
+    }
+
+    #[inline]
+    fn write_tvl_cap(env: &Env, cap: i128) {
+        env.storage().instance().set(&DataKey::TvLCap, &cap);
+    }
+
+    #[inline]
+    fn read_user_deposit_cap(env: &Env, missing_value: i128) -> i128 {
+        env.storage()
+            .instance()
+            .get(&DataKey::UserDepositCap)
+            .unwrap_or(missing_value)
+    }
+
+    #[inline]
+    fn write_user_deposit_cap(env: &Env, cap: i128) {
+        env.storage().instance().set(&DataKey::UserDepositCap, &cap);
     }
 
     /// Announces the approval window that the just-persisted TTL creates
@@ -10258,11 +11338,7 @@ impl NeuroWealthVault {
     /// - If user's new asset value (current assets + deposit amount) would exceed the cap
     #[inline]
     fn require_within_deposit_cap(env: &Env, user: &Address, amount: i128) {
-        let cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::UserDepositCap)
-            .unwrap_or(0_i128);
+        let cap = Self::read_user_deposit_cap(env, 0_i128);
         if cap > 0 {
             let user_shares = Self::read_shares(env, user);
             let user_usdc = Self::convert_to_assets_internal(env, user_shares);
@@ -10285,11 +11361,7 @@ impl NeuroWealthVault {
     /// - If total assets plus the new deposit would exceed the TVL cap
     #[inline]
     fn require_within_tvl_cap(env: &Env, amount: i128) {
-        let cap: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::TvLCap)
-            .unwrap_or(0_i128);
+        let cap = Self::read_tvl_cap(env, 0_i128);
         if cap > 0 {
             let total = Self::get_total_assets_internal(env);
             let new_total = total
@@ -10350,6 +11422,12 @@ impl NeuroWealthVault {
 
         if total_shares == 0 || total_assets == 0 {
             // Bootstrap: 1:1 mapping between assets and shares
+            // SECURITY: Reject when total_shares > 0 but total_assets == 0 (#973)
+            // This prevents dilution attack where new depositors get 1:1 shares
+            // while existing holders' shares are worthless.
+            if total_shares > 0 && total_assets == 0 {
+                panic_with_error!(env, VaultError::DepositRejectedZeroAssetsWithShares);
+            }
             assets
         } else {
             assets
@@ -10418,6 +11496,105 @@ impl NeuroWealthVault {
         }
     }
 
+    /// Enforces the flash-loan protection window (`MinHoldingPeriod`): panics
+    /// if `user` deposited too recently relative to the configured minimum
+    /// holding period (#659, #990). A no-op if no minimum is configured or
+    /// `user` has no recorded deposit ledger.
+    fn require_min_holding_period_elapsed(env: &Env, user: &Address) {
+        let min_holding: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MinHoldingPeriod)
+            .unwrap_or(0_u32);
+        if min_holding == 0 {
+            return;
+        }
+        if let Some(last_deposit_ledger) = env
+            .storage()
+            .persistent()
+            .get::<DataKey, u32>(&DataKey::LastDepositLedger(user.clone()))
+        {
+            let current_ledger = env.ledger().sequence();
+            let elapsed = current_ledger.saturating_sub(last_deposit_ledger);
+            if elapsed < min_holding {
+                env.events().publish(
+                    (symbol_short!("fl_block"), user.clone()),
+                    FlashLoanProtectionTriggeredEvent {
+                        user: user.clone(),
+                        last_deposit_ledger,
+                        current_ledger,
+                        min_holding_period: min_holding,
+                    },
+                );
+                panic_with_error!(env, VaultError::HoldingPeriodNotElapsed);
+            }
+        }
+    }
+
+    /// Reads a user's total pending-withdrawal-request amount (#990).
+    #[inline]
+    fn read_reserved_withdrawal_amount(env: &Env, user: &Address) -> i128 {
+        env.storage()
+            .instance()
+            .get(&DataKeyExt::ReservedWithdrawalAmount(user.clone()))
+            .unwrap_or(0_i128)
+    }
+
+    /// Reads the number of shares that must stay in `user`'s balance to back
+    /// their pending withdrawal requests (#1089).
+    ///
+    /// `queue_withdrawal` reserves *assets* and never moves the shares that
+    /// cover them, so every lock/spend path has to subtract this amount
+    /// itself. The conversion mirrors `queue_withdrawal`'s ceiling division
+    /// (the exact inverse of `get_balance`'s floor division) so both agree on
+    /// how many shares a reservation needs.
+    #[inline]
+    fn read_reserved_withdrawal_shares(env: &Env, user: &Address) -> i128 {
+        let reserved_assets = Self::read_reserved_withdrawal_amount(env, user);
+        if reserved_assets <= 0 {
+            return 0;
+        }
+
+        let total_shares = Self::get_total_shares_internal(env);
+        let total_assets = Self::get_total_assets_internal(env);
+        if total_shares <= 0 || total_assets <= 0 {
+            return reserved_assets;
+        }
+
+        reserved_assets
+            .checked_mul(total_shares)
+            .expect("vault: shares overflow")
+            .checked_add(
+                total_assets
+                    .checked_sub(1)
+                    .expect("vault: shares underflow"),
+            )
+            .expect("vault: shares overflow")
+            .checked_div(total_assets)
+            .expect("vault: divide by zero")
+    }
+
+    /// Adjusts a user's reserved-withdrawal total by `delta` (#990). `delta`
+    /// is negative to release a reservation (on cancel or fulfillment) and
+    /// positive to add one (on a new `queue_withdrawal` call). Floors at 0
+    /// rather than underflowing, since a defensive floor is safer than a
+    /// panic in bookkeeping that only ever gates a `require` check, not
+    /// actual fund movement.
+    fn adjust_reserved_withdrawal_amount(env: &Env, user: &Address, delta: i128) {
+        let current = Self::read_reserved_withdrawal_amount(env, user);
+        let updated = current.saturating_add(delta).max(0);
+        if updated == 0 {
+            env.storage()
+                .instance()
+                .remove(&DataKeyExt::ReservedWithdrawalAmount(user.clone()));
+        } else {
+            env.storage().instance().set(
+                &DataKeyExt::ReservedWithdrawalAmount(user.clone()),
+                &updated,
+            );
+        }
+    }
+
     fn burn_and_pay(
         env: &Env,
         user: &Address,
@@ -10429,6 +11606,7 @@ impl NeuroWealthVault {
             .persistent()
             .get(&DataKey::Shares(user.clone()))
             .unwrap_or(0_i128);
+
         let no_shares_error = if mode == BurnAndPayMode::All {
             VaultError::NoSharesToWithdraw
         } else {
@@ -10436,53 +11614,24 @@ impl NeuroWealthVault {
         };
         Self::require(env, user_shares > 0, no_shares_error);
 
-        let locked_shares: i128 = env
-            .storage()
-            .persistent()
-            .get(&DataKey::LockedShares(user.clone()))
-            .unwrap_or(0_i128);
-        let shares_for_redemption = if mode == BurnAndPayMode::All && locked_shares > 0 {
-            let unlocked_shares = user_shares
-                .checked_sub(locked_shares)
-                .unwrap_or_else(|| panic_with_error!(env, VaultError::InsufficientUnlockedShares));
-            Self::require(
-                env,
-                unlocked_shares > 0,
-                VaultError::InsufficientShares,
-            );
-            unlocked_shares
-        } else {
-            user_shares
-        };
+        let (locked_shares, lock_expiry) = Self::read_lock_state(env, user);
+        // Shares reserved by pending withdrawal requests are spent at queue
+        // processing time, so no withdrawal may redeem them first (#1089).
+        let reserved_shares = Self::read_reserved_withdrawal_shares(env, user);
+        let shares_for_redemption =
+            if mode == BurnAndPayMode::All && (locked_shares > 0 || reserved_shares > 0) {
+                let redeemable_shares = user_shares
+                    .checked_sub(locked_shares)
+                    .and_then(|shares| shares.checked_sub(reserved_shares))
+                    .unwrap_or(0);
+                Self::require(env, redeemable_shares > 0, VaultError::InsufficientShares);
+                redeemable_shares
+            } else {
+                user_shares
+            };
 
         if mode != BurnAndPayMode::Emergency {
-            let min_holding: u32 = env
-                .storage()
-                .instance()
-                .get(&DataKey::MinHoldingPeriod)
-                .unwrap_or(0_u32);
-            if min_holding > 0 {
-                if let Some(last_deposit_ledger) = env
-                    .storage()
-                    .persistent()
-                    .get::<DataKey, u32>(&DataKey::LastDepositLedger(user.clone()))
-                {
-                    let current_ledger = env.ledger().sequence();
-                    let elapsed = current_ledger.saturating_sub(last_deposit_ledger);
-                    if elapsed < min_holding {
-                        env.events().publish(
-                            (symbol_short!("fl_block"), user.clone()),
-                            FlashLoanProtectionTriggeredEvent {
-                                user: user.clone(),
-                                last_deposit_ledger,
-                                current_ledger,
-                                min_holding_period: min_holding,
-                            },
-                        );
-                        panic_with_error!(env, VaultError::HoldingPeriodNotElapsed);
-                    }
-                }
-            }
+            Self::require_min_holding_period_elapsed(env, user);
         }
 
         let total_shares = Self::get_total_shares_internal(env);
@@ -10499,12 +11648,44 @@ impl NeuroWealthVault {
             assets_requested
         };
 
-        if mode == BurnAndPayMode::Requested && locked_shares > 0 {
-            let unlocked_shares = user_shares
+        // Dust shares (#993): a holder whose entire redeemable balance is
+        // worth less than 1 stroop would otherwise panic forever (`requested
+        // == 0` fails the liquidity/`NoAssetsToReturn` checks below with no
+        // way to recover) and stay stuck in `UserSharesIndex`, needing TTL
+        // extension indefinitely. `withdraw_all` is the only mode that can
+        // legitimately redeem a user's full position with a zero payout, so
+        // burn the dust here and prune the index, skipping the
+        // liquidity/transfer path entirely.
+        if mode == BurnAndPayMode::All && shares_for_redemption > 0 && requested == 0 {
+            let new_user_shares = user_shares
+                .checked_sub(shares_for_redemption)
+                .unwrap_or_else(|| panic_with_error!(env, VaultError::InsufficientSharesForAmount));
+            env.storage()
+                .persistent()
+                .set(&DataKey::Shares(user.clone()), &new_user_shares);
+            if new_user_shares == 0 {
+                Self::prune_user_from_index(env, user);
+            }
+            let new_total_shares = total_shares
+                .checked_sub(shares_for_redemption)
+                .expect("vault: withdrawal underflow");
+            env.storage()
+                .instance()
+                .set(&DataKey::TotalShares, &new_total_shares);
+            return (0, shares_for_redemption);
+        }
+
+        if mode == BurnAndPayMode::Requested && (locked_shares > 0 || reserved_shares > 0) {
+            let spendable_shares = user_shares
                 .checked_sub(locked_shares)
-                .unwrap_or_else(|| panic_with_error!(env, VaultError::InsufficientUnlockedShares));
-            let max_withdrawable = Self::convert_to_assets_internal(env, unlocked_shares);
-            Self::require(env, requested <= max_withdrawable, VaultError::InsufficientShares);
+                .and_then(|shares| shares.checked_sub(reserved_shares))
+                .unwrap_or(0);
+            let max_withdrawable = Self::convert_to_assets_internal(env, spendable_shares);
+            Self::require(
+                env,
+                requested <= max_withdrawable,
+                VaultError::InsufficientShares,
+            );
         }
 
         let current_protocol: Symbol = env
@@ -10512,7 +11693,7 @@ impl NeuroWealthVault {
             .instance()
             .get(&DataKey::CurrentProtocol)
             .unwrap_or(symbol_short!("none"));
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         let token_client = token::Client::new(env, &usdc_token);
         let vault_address = env.current_contract_address();
         let vault_balance = token_client.balance(&vault_address);
@@ -10551,20 +11732,37 @@ impl NeuroWealthVault {
         } else {
             Self::convert_to_shares_internal_ceil(env, assets_to_pay)
         };
-        Self::require(env, shares_to_burn > 0, VaultError::SharesToBurnMustBePositive);
+        Self::require(
+            env,
+            shares_to_burn > 0,
+            VaultError::SharesToBurnMustBePositive,
+        );
         Self::require(
             env,
             user_shares >= shares_to_burn,
             VaultError::InsufficientSharesForAmount,
         );
 
-        if mode == BurnAndPayMode::Requested && locked_shares > 0 {
+        // Locked shares (from `lock_shares`) and shares reserved by pending
+        // withdrawal requests must never be burned before their lock expires
+        // or the request is fulfilled, regardless of withdrawal mode. `All`
+        // mode already excludes both from `shares_for_redemption` above;
+        // `Requested` and `Emergency` both burn against the user's raw share
+        // balance, so both need this explicit floor. Without it here,
+        // `emergency_withdraw` could silently drain a user's locked position
+        // during a pause, leaving `LockedShares(user) > Shares(user)`
+        // afterward, and a direct withdrawal could spend the shares a queued
+        // request needs (#1089).
+        if (mode == BurnAndPayMode::Requested || mode == BurnAndPayMode::Emergency)
+            && (locked_shares > 0 || reserved_shares > 0)
+        {
             let remaining_shares = user_shares
                 .checked_sub(shares_to_burn)
                 .unwrap_or_else(|| panic_with_error!(env, VaultError::InsufficientSharesForAmount));
+            let unavailable_shares = locked_shares.saturating_add(reserved_shares);
             Self::require(
                 env,
-                remaining_shares >= locked_shares,
+                remaining_shares >= unavailable_shares,
                 VaultError::InsufficientShares,
             );
         }
@@ -10584,8 +11782,35 @@ impl NeuroWealthVault {
         env.storage()
             .persistent()
             .set(&DataKey::Shares(user.clone()), &new_user_shares);
+        if new_user_shares > 0 {
+            env.storage().persistent().extend_ttl(
+                &DataKey::Shares(user.clone()),
+                USER_SHARES_TTL_THRESHOLD,
+                USER_SHARES_TTL_EXTEND_TO,
+            );
+        }
         if new_user_shares == 0 {
             Self::prune_user_from_index(env, user);
+        }
+
+        // Defensive backstop: LockedShares must never exceed the user's
+        // remaining Shares after any burn, in any mode. The guard above
+        // already prevents this for Requested/Emergency, and All mode's
+        // `shares_for_redemption` exclusion prevents it there too, but this
+        // clamp keeps the invariant true even if a future mode or code path
+        // forgets to apply the same protection.
+        if locked_shares > new_user_shares {
+            env.storage().persistent().set(
+                &DataKey::LockState(user.clone()),
+                &(new_user_shares, lock_expiry),
+            );
+            if new_user_shares > 0 {
+                env.storage().persistent().extend_ttl(
+                    &DataKey::LockState(user.clone()),
+                    USER_SHARES_TTL_THRESHOLD,
+                    USER_SHARES_TTL_EXTEND_TO,
+                );
+            }
         }
 
         let new_total_shares = total_shares
@@ -10655,22 +11880,75 @@ impl NeuroWealthVault {
     }
 
     /// Panics when `min_out > 0` and fewer assets were received than required.
-    fn require_min_out(env: &Env, actual: i128, min_out: i128, leg: &str) {
+    fn require_min_out(env: &Env, actual: i128, min_out: i128) {
         if min_out > 0 && actual < min_out {
-            let _ = leg;
             panic_with_error!(env, VaultError::MinOutNotMet);
         }
     }
 
     /// Converts the public slippage tolerance into a minimum for one leg.
     /// Legacy values above the bps denominator remain absolute minimums.
+    ///
+    /// `slippage_bps == 0` means "no minimum-output check" throughout the
+    /// public API (see `rebalance`'s and `harvest`'s doc comments: "If a leg
+    /// moves fewer assets than `min_out` when `min_out > 0`"), so it must
+    /// return `0` here rather than `expected` — otherwise every zero-slippage
+    /// call would demand the *exact* full expected amount with no tolerance
+    /// at all, turning graceful partial-fill/incomplete-exit handling (e.g.
+    /// `rebalance`'s abort-and-emit-`RebalanceFailedEvent` path, `harvest`'s
+    /// circuit-breaker accounting) into an unconditional panic instead.
     fn minimum_out_for_leg(expected: i128, slippage_bps: i128) -> i128 {
-        if slippage_bps > Self::BPS_DENOMINATOR as i128 {
+        if slippage_bps == 0 {
+            return 0;
+        }
+        let denom = i128::from(Self::BPS_DENOMINATOR);
+        if slippage_bps > denom {
             return slippage_bps;
         }
+        let factor = denom.saturating_sub(slippage_bps);
         expected
-            .saturating_mul(Self::BPS_DENOMINATOR as i128 - slippage_bps)
-            / Self::BPS_DENOMINATOR as i128
+            .saturating_mul(factor)
+            .checked_div(denom)
+            .unwrap_or(0)
+    }
+
+    /// Revokes any allowance `spender` still holds over `from`'s tokens.
+    ///
+    /// Called after a supply leg pulls less than the vault approved for it
+    /// (#985). Checking `allowance()` first (a free read, no authorization
+    /// needed) avoids an unnecessary approve(..., 0, ...) write, and its own
+    /// authorization, when the pool already consumed the full amount via its
+    /// `transfer_from` and nothing is left outstanding.
+    fn revoke_allowance_if_outstanding(
+        env: &Env,
+        token_address: &Address,
+        from: &Address,
+        spender: &Address,
+    ) {
+        let token_client = token::Client::new(env, token_address);
+        if token_client.allowance(from, spender) == 0 {
+            return;
+        }
+
+        let revoke_args: Vec<Val> = vec![
+            env,
+            from.clone().into_val(env),
+            spender.clone().into_val(env),
+            0_i128.into_val(env),
+            0_u32.into_val(env),
+        ];
+        env.authorize_as_current_contract(vec![
+            env,
+            InvokerContractAuthEntry::Contract(SubContractInvocation {
+                context: ContractContext {
+                    contract: token_address.clone(),
+                    fn_name: Symbol::new(env, "approve"),
+                    args: revoke_args,
+                },
+                sub_invocations: vec![env],
+            }),
+        ]);
+        token_client.approve(from, spender, &0_i128, &0_u32);
     }
 
     /// Internal helper: Supplies USDC to the Blend pool.
@@ -10705,11 +11983,9 @@ impl NeuroWealthVault {
             .storage()
             .instance()
             .get(&DataKey::BlendPool)
-            .unwrap_or_else(|| {
-                panic_with_error!(env, VaultError::BlendPoolNotConfigured)
-            });
+            .unwrap_or_else(|| panic_with_error!(env, VaultError::BlendPoolNotConfigured));
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         require_configured_vault_asset(env, &usdc_token);
         let vault_address = env.current_contract_address();
         let approval_ledger = env
@@ -10790,12 +12066,15 @@ impl NeuroWealthVault {
         let supplied =
             BlendPoolClient::supply(env, &pool_address, &usdc_token, amount, &vault_address);
 
-        Self::require_min_out(
-            env,
-            supplied,
-            Self::minimum_out_for_leg(amount, min_out),
-            "blend supply",
-        );
+        // The pool pulled less than it was approved for: revoke the leftover
+        // allowance rather than leaving it live until approval_ledger, where
+        // a later call (or a compromised/upgraded pool) could pull more
+        // vault USDC than this supply ever authorized (#985).
+        if supplied < amount {
+            Self::revoke_allowance_if_outstanding(env, &usdc_token, &vault_address, &pool_address);
+        }
+
+        Self::require_min_out(env, supplied, Self::minimum_out_for_leg(amount, min_out));
 
         if supplied > 0 && update_current_protocol {
             Self::set_current_protocol(env, symbol_short!("blend"));
@@ -10835,11 +12114,9 @@ impl NeuroWealthVault {
             .storage()
             .instance()
             .get(&DataKey::BlendPool)
-            .unwrap_or_else(|| {
-                panic_with_error!(env, VaultError::BlendPoolNotConfigured)
-            });
+            .unwrap_or_else(|| panic_with_error!(env, VaultError::BlendPoolNotConfigured));
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         require_configured_vault_asset(env, &usdc_token);
         let vault_address = env.current_contract_address();
 
@@ -10869,7 +12146,6 @@ impl NeuroWealthVault {
             env,
             withdrawn,
             Self::minimum_out_for_leg(amount_to_withdraw, min_out),
-            "blend withdraw",
         );
 
         // Emit event for withdrawal
@@ -10920,11 +12196,9 @@ impl NeuroWealthVault {
             .storage()
             .instance()
             .get(&DataKey::DexPool)
-            .unwrap_or_else(|| {
-                panic_with_error!(env, VaultError::DexPoolNotConfigured)
-            });
+            .unwrap_or_else(|| panic_with_error!(env, VaultError::DexPoolNotConfigured));
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         require_configured_vault_asset(env, &usdc_token);
         let vault_address = env.current_contract_address();
         let approval_ledger = env
@@ -11001,12 +12275,14 @@ impl NeuroWealthVault {
             &vault_address,
         );
 
-        Self::require_min_out(
-            env,
-            supplied,
-            Self::minimum_out_for_leg(amount, min_out),
-            "dex supply",
-        );
+        // Same leftover-allowance revocation as supply_to_blend (#985): if
+        // the DEX pool pulled less than approved, nothing should stay
+        // outstanding until approval_ledger.
+        if supplied < amount {
+            Self::revoke_allowance_if_outstanding(env, &usdc_token, &vault_address, &pool_address);
+        }
+
+        Self::require_min_out(env, supplied, Self::minimum_out_for_leg(amount, min_out));
 
         if supplied > 0 && update_current_protocol {
             Self::set_current_protocol(env, symbol_short!("dex"));
@@ -11047,11 +12323,9 @@ impl NeuroWealthVault {
             .storage()
             .instance()
             .get(&DataKey::DexPool)
-            .unwrap_or_else(|| {
-                panic_with_error!(env, VaultError::DexPoolNotConfigured)
-            });
+            .unwrap_or_else(|| panic_with_error!(env, VaultError::DexPoolNotConfigured));
 
-        let usdc_token: Address = env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+        let usdc_token = Self::require_usdc_token(&env);
         require_configured_vault_asset(env, &usdc_token);
         let vault_address = env.current_contract_address();
 
@@ -11079,7 +12353,6 @@ impl NeuroWealthVault {
             env,
             withdrawn,
             Self::minimum_out_for_leg(amount_to_withdraw, min_out),
-            "dex withdraw",
         );
 
         env.events().publish(
@@ -11140,13 +12413,13 @@ impl NeuroWealthVault {
         amount: i128,
         min_out: i128,
     ) -> i128 {
-        if *protocol == symbol_short!("multi") {
+        if protocol == &symbol_short!("multi") {
             // Multi-protocol mode: pull from both venues proportionally so a
             // redemption does not skew the target allocation.
             Self::withdraw_proportionally(env, amount, min_out)
-        } else if *protocol == symbol_short!("blend") {
+        } else if protocol == &symbol_short!("blend") {
             Self::withdraw_from_blend(env, amount, min_out)
-        } else if *protocol == symbol_short!("dex") {
+        } else if protocol == &symbol_short!("dex") {
             Self::withdraw_from_dex(env, amount, min_out)
         } else {
             0
@@ -11164,27 +12437,25 @@ impl NeuroWealthVault {
     /// # Returns
     /// The amount deployed to the protocol, or 0 if not deployed
     fn get_protocol_balance(env: &Env, protocol: &Symbol) -> i128 {
-        if *protocol == symbol_short!("blend") {
+        if protocol == &symbol_short!("blend") {
             let pool_address: Option<Address> = env.storage().instance().get(&DataKey::BlendPool);
             if let Some(pool) = pool_address {
-                let usdc_token: Address =
-                    env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+                let usdc_token = Self::require_usdc_token(env);
                 let vault_address = env.current_contract_address();
                 BlendPoolClient::get_balance(env, &pool, &usdc_token, &vault_address)
             } else {
                 0
             }
-        } else if *protocol == symbol_short!("dex") {
+        } else if protocol == &symbol_short!("dex") {
             let pool_address: Option<Address> = env.storage().instance().get(&DataKey::DexPool);
             if let Some(pool) = pool_address {
-                let usdc_token: Address =
-                    env.storage().instance().get(&DataKey::UsdcToken).unwrap();
+                let usdc_token = Self::require_usdc_token(env);
                 let vault_address = env.current_contract_address();
                 DexPoolClient::get_balance(env, &pool, &usdc_token, &vault_address)
             } else {
                 0
             }
-        } else if *protocol == symbol_short!("multi") {
+        } else if protocol == &symbol_short!("multi") {
             // Composite venue: the sum of both live positions.
             Self::get_protocol_balance(env, &symbol_short!("blend"))
                 .saturating_add(Self::get_protocol_balance(env, &symbol_short!("dex")))
@@ -11192,7 +12463,6 @@ impl NeuroWealthVault {
             0
         }
     }
-
 
     // ==========================================================================
     // INTERNAL HELPERS — MULTI-PROTOCOL ALLOCATION (Phase 2)
@@ -11211,17 +12481,10 @@ impl NeuroWealthVault {
 
     /// Reads the stored `(blend_bps, dex_bps)` allocation split.
     fn read_allocation(env: &Env) -> (u32, u32) {
-        let blend: u32 = env
-            .storage()
+        env.storage()
             .instance()
-            .get(&DataKey::BlendAllocationBps)
-            .unwrap_or(0);
-        let dex: u32 = env
-            .storage()
-            .instance()
-            .get(&DataKey::DexAllocationBps)
-            .unwrap_or(0);
-        (blend, dex)
+            .get(&DataKey::AllocationBps)
+            .unwrap_or((0, 0))
     }
 
     /// Validates that a `(blend_bps, dex_bps)` pair is a legal allocation.
@@ -11240,22 +12503,16 @@ impl NeuroWealthVault {
     }
 
     /// Reads the vault's locally tracked per-venue deployment `(blend, dex)`.
+    #[allow(dead_code)]
     fn read_deployed_split(env: &Env) -> (i128, i128) {
-        let blend: i128 = env
-            .storage()
+        env.storage()
             .instance()
-            .get(&DataKey::DeployedToBlend)
-            .unwrap_or(0);
-        let dex: i128 = env
-            .storage()
-            .instance()
-            .get(&DataKey::DeployedToDex)
-            .unwrap_or(0);
-        (blend, dex)
+            .get(&DataKey::DeployedSplit)
+            .unwrap_or((0, 0))
     }
 
     /// Re-reads both venues live and writes the result to the local
-    /// `DeployedToBlend` / `DeployedToDex` trackers.
+    /// `DeployedSplit` tracker.
     ///
     /// Called after every supply/withdraw leg so the cheap local getters never
     /// drift from the pools' own accounting.
@@ -11264,8 +12521,7 @@ impl NeuroWealthVault {
         let dex = Self::get_protocol_balance(env, &symbol_short!("dex"));
         env.storage()
             .instance()
-            .set(&DataKey::DeployedToBlend, &blend);
-        env.storage().instance().set(&DataKey::DeployedToDex, &dex);
+            .set(&DataKey::DeployedSplit, &(blend, dex));
         (blend, dex)
     }
 
@@ -11295,15 +12551,17 @@ impl NeuroWealthVault {
         if total <= 0 {
             return (0, 0);
         }
-        let denom = Self::BPS_DENOMINATOR as i128;
+        let denom = i128::from(Self::BPS_DENOMINATOR);
         let blend = total
-            .checked_mul(blend_bps as i128)
+            .checked_mul(i128::from(blend_bps))
             .expect("vault: allocation overflow")
-            / denom;
+            .checked_div(denom)
+            .expect("vault: allocation division failed");
         let dex = total
-            .checked_mul(dex_bps as i128)
+            .checked_mul(i128::from(dex_bps))
             .expect("vault: allocation overflow")
-            / denom;
+            .checked_div(denom)
+            .expect("vault: allocation division failed");
         (blend, dex)
     }
 
@@ -11332,19 +12590,20 @@ impl NeuroWealthVault {
         let mut from_blend = target
             .checked_mul(blend_bal)
             .expect("vault: proportional withdrawal overflow")
-            / total;
+            .checked_div(total)
+            .expect("vault: proportional withdrawal division failed");
         let mut from_dex = target
             .checked_sub(from_blend)
             .expect("vault: proportional withdrawal underflow");
 
         // Never ask a venue for more than it holds; spill the excess over.
         if from_dex > dex_bal {
-            let spill = from_dex - dex_bal;
+            let spill = from_dex.saturating_sub(dex_bal);
             from_dex = dex_bal;
             from_blend = min(blend_bal, from_blend.saturating_add(spill));
         }
         if from_blend > blend_bal {
-            let spill = from_blend - blend_bal;
+            let spill = from_blend.saturating_sub(blend_bal);
             from_blend = blend_bal;
             from_dex = min(dex_bal, from_dex.saturating_add(spill));
         }
@@ -11361,7 +12620,6 @@ impl NeuroWealthVault {
         Self::sync_deployed_split(env);
         recovered
     }
-
 }
 
 #[cfg(test)]

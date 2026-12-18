@@ -2,6 +2,24 @@
 
 PostgreSQL / Supabase schema for tracking user positions, transaction history, yield performance, and audit trails.
 
+## Package Status: Internal Source Folder
+
+`db/` is **not a publishable or importable package**. It has no `package.json`,
+is not listed in the root `package.json` `workspaces`, and is not published to
+npm. Treat it as an internal source-of-truth folder:
+
+- `db/types.ts` holds the canonical generated TypeScript types and Supabase
+  `Database` interface. It is regenerated from `supabase/migrations/*.sql` by
+  `scripts/generate-db-types.py` and verified in CI by
+  `scripts/check-schema-drift.py`.
+- `db/client.ts` is a helper module intended for consumption via
+  repo-relative imports (e.g. `import ... from '../../db/client'`) by code
+  inside this repository only.
+- Do not depend on `db/` from outside this repository, and do not publish it
+  as a package. If a consumer needs these types, import the generated
+  declarations through the repository or regenerate them with
+  `scripts/generate-db-types.py`.
+
 ## Single Source of Truth: Migrations
 
 **All database schema changes must be made as Supabase migrations in `supabase/migrations/`.**
@@ -9,7 +27,7 @@ PostgreSQL / Supabase schema for tracking user positions, transaction history, y
 The schema is maintained through versioned migration files:
 - `20260728000000_init_neurowealth_schema.sql` — Core tables, indexes, RLS policies, and audit triggers
 - `20260923000000_agent_state.sql` — Agent key/value state table
-- `20260924000000_whatsapp_wallets.sql` — WhatsApp wallet storage
+- `20260924000001_whatsapp_wallets.sql` — WhatsApp wallet storage
 
 ### Creating New Migrations
 
@@ -36,10 +54,19 @@ for migration in supabase/migrations/*.sql; do
 done
 ```
 
-### Schema Deprecation Notice
+### TypeScript Database Types & Verification
 
-`db/schema.sql` is **deprecated** and kept only for reference. It will be removed in a future release.
-Do not edit `db/schema.sql` — all changes must be made as new migrations.
+Canonical TypeScript database types and the Supabase `Database` interface are located in `db/types.ts` and generated deterministically from `supabase/migrations/*.sql`.
+
+To regenerate TypeScript types after adding or updating migrations:
+```bash
+python3 scripts/generate-db-types.py
+```
+
+To verify that checked-in types are in sync and detect schema drift (as run in CI):
+```bash
+python3 scripts/check-schema-drift.py
+```
 
 ## Database Tables
 1. `users`: Stores user Stellar address, hashed phone number (PII encrypted), strategy preference, and creation timestamp.
@@ -50,7 +77,10 @@ Do not edit `db/schema.sql` — all changes must be made as new migrations.
 6. `earnings_history`: Daily aggregated earnings per user.
 7. `audit_logs`: Automatic audit log table populated via PostgreSQL trigger on writes.
 8. `agent_state`: Agent key/value state (event listener cursor, state backups; see agent/src/ledgerCursor.ts).
-9. `whatsapp_wallets`: WhatsApp custodial wallet storage.
+9. `vault_events`: Historical record of processed on-chain ledger events.
+10. `whatsapp_wallets`: WhatsApp custodial wallet storage.
+11. `whatsapp_message_deliveries`: Delivery tracking and retry ledger for outbound WhatsApp notifications.
+12. `agent_rebalance_operations`: Execution state and idempotency tracking for AI rebalance decisions.
 
 ## Security & Compliance
 - **PII Encryption**: Phone numbers are hashed using SHA-256 with a salt before storing in `phone_hash`.

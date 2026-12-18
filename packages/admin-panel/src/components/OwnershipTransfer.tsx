@@ -55,8 +55,11 @@ export function OwnershipTransfer({ client, signer }: OwnershipTransferProps) {
     setTxHash(null);
 
     try {
-      const result = await client.transfer_ownership(signer, newOwner);
-      setTxHash(result?.hash ?? null);
+      const result = await client.transfer_ownership(signer as any, newOwner);
+      if (!result.hash) {
+        throw new Error('Transaction did not return a hash');
+      }
+      setTxHash(result.hash);
       setPendingOwner(newOwner);
       setShowInitiateConfirm(false);
       setNewOwner("");
@@ -94,8 +97,11 @@ export function OwnershipTransfer({ client, signer }: OwnershipTransferProps) {
     setTxHash(null);
 
     try {
-      const result = await client.cancel_ownership_transfer(signer);
-      setTxHash(result?.hash ?? null);
+      const result = await client.cancel_ownership_transfer(signer as any);
+      if (!result.hash) {
+        throw new Error('Transaction did not return a hash');
+      }
+      setTxHash(result.hash);
       setPendingOwner(null);
 
       // Poll for confirmation

@@ -97,11 +97,14 @@ export function ContractUpgrade({
       // Convert hex to BytesN<32>
       const hashBytes = Buffer.from(wasmHash, "hex");
       const result = await client.schedule_upgrade(
-        signer,
+        signer as any,
         signer.publicKey(),
         hashBytes as any,
       );
-      setTxHash(result?.hash ?? null);
+      if (!result.hash) {
+        throw new Error('Transaction did not return a hash');
+      }
+      setTxHash(result.hash);
       setShowScheduleConfirm(false);
 
       // Fetch updated info
@@ -126,13 +129,12 @@ export function ContractUpgrade({
     setTxHash(null);
 
     try {
-      const result = await client.execute_upgrade(signer, signer.publicKey());
-      setTxHash(result?.hash ?? null);
-
-      const txHash = result?.hash;
-      if (!txHash) {
-        throw new Error("Transaction hash missing");
+      const result = await client.execute_upgrade(signer as any, signer.publicKey());
+      if (!result.hash) {
+        throw new Error('Transaction did not return a hash');
       }
+      setTxHash(result.hash);
+      const txHash = result.hash;
 
       // Poll for confirmation
       const server = getSorobanServer(network);
@@ -163,13 +165,12 @@ export function ContractUpgrade({
     setTxHash(null);
 
     try {
-      const result = await client.cancel_upgrade(signer, signer.publicKey());
-      setTxHash(result?.hash ?? null);
-
-      const txHash = result?.hash;
-      if (!txHash) {
-        throw new Error("Transaction hash missing");
+      const result = await client.cancel_upgrade(signer as any, signer.publicKey());
+      if (!result.hash) {
+        throw new Error('Transaction did not return a hash');
       }
+      setTxHash(result.hash);
+      const txHash = result.hash;
 
       // Poll for confirmation
       const server = getSorobanServer(network);

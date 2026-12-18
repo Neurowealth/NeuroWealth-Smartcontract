@@ -4,6 +4,8 @@ Thank you for your interest in contributing to NeuroWealth! We welcome contribut
 
 This guide will help you get started with our development process, issue labeling, and coding standards.
 
+This project and everyone participating in it is governed by our [Code of Conduct](CODE_OF_CONDUCT.md). By participating, you are expected to uphold it. Report unacceptable behavior as described in its [Reporting](CODE_OF_CONDUCT.md#reporting) section.
+
 ## Table of Contents
 - [Good First Issues](#good-first-issues)
 - [Reporting Issues](#reporting-issues)
@@ -25,6 +27,10 @@ If you're new to the project, a great place to start is our [good first issues](
 ## Reporting Issues
 
 We use standardized issue templates to ensure that bug reports and feature requests contain all the necessary information for the team to respond effectively.
+
+### Security Reports
+
+Use only [GitHub Private Vulnerability Reporting](https://github.com/Neurowealth/NeuroWealth-Smartcontract/security/advisories/new) for vulnerability disclosures. Do not include vulnerability details in public issues or pull requests. See [SECURITY.md](SECURITY.md) for reporting instructions and the unavailable-channel fallback.
 
 ### Bug Reports
 
@@ -56,10 +62,6 @@ The feature request template will guide you to provide:
 - Architecture alignment
 - Related issues or pull requests
 
-### Security Issues
-
-**For security-related issues**, please follow the [Security Policy](SECURITY.md) and report via GitHub's security advisory system instead of creating a public issue. Do not disclose security vulnerabilities publicly.
-
 ### Issue Labels
 
 We use the following labels to categorize issues:
@@ -86,6 +88,25 @@ To contribute to the smart contracts, you'll need the following installed:
   ```
   Using a different version than the pin is the most common cause of CI failures locally.
 - **Node.js & npm**: For package workspace, agent, frontend, and WhatsApp development (LTS version recommended).
+
+### Pre-Commit Secret Scanning Hook
+
+To catch committed secrets (Stellar secret seeds, `.env` contents, API keys) locally before pushing, wire up our pre-commit hook (`scripts/pre-commit-gitleaks.sh`):
+
+1. **Install gitleaks** (`brew install gitleaks` or download from [Gitleaks Releases](https://github.com/gitleaks/gitleaks/releases)).
+2. **Wire the git hook** using either method:
+   - Configure git hooks directory:
+     ```bash
+     git config core.hooksPath .githooks
+     ```
+   - Or symlink directly into `.git/hooks`:
+     ```bash
+     ln -sf ../../scripts/pre-commit-gitleaks.sh .git/hooks/pre-commit
+     ```
+   - Or if you use `pre-commit`:
+     ```bash
+     pre-commit install
+     ```
 
 ### Building the Contract
 
@@ -117,12 +138,17 @@ For the npm package workspaces (`packages/*`), run from the repository root:
 ```bash
 npm ci
 npm test
+npm run typecheck
+npm run lint
 ```
 
-This runs every package workspace test script. The admin panel currently has
-no tests; its test command prints an explicit no-tests-yet gate. The
-`agent/`, `frontend/`, and `whatsapp/` projects are not root npm workspaces, so
-run their tests from their own directories.
+This runs every package workspace test script (`npm run test:packages` aliases
+`npm test`). The admin panel currently has no tests; its test command prints an
+explicit no-tests-yet gate. Root shortcuts also wrap the standalone `agent/`,
+`frontend/`, and `whatsapp/` subprojects (`npm run test:frontend`,
+`npm run test:agent`, `npm run test:whatsapp`, `npm run lint:frontend`,
+`npm run lint:agent`, `npm run lint:whatsapp`, `npm run typecheck:frontend`,
+`npm run typecheck:agent`) after installing dependencies in those directories.
 
 > **Touching share accounting?** If your change lands anywhere under
 > `neurowealth-vault/contracts/vault/src/`, CI also runs the deposit/withdraw
@@ -291,6 +317,10 @@ Our CI pipeline (defined in `.github/workflows/ci.yml`) runs on every push and p
 7. **Kani proofs**: `cargo kani -p share-math` must pass. See [`docs/FORMAL_VERIFICATION.md`](docs/FORMAL_VERIFICATION.md) and `./scripts/run-kani-proofs.sh`.
 8. **Vault UI tests**: `packages/vault-ui` `npm test` (axe-core WCAG 2.1 AA + notification unit tests).
 
+### GitHub Actions SHA Rotation
+
+Third-party and first-party Actions in workflows must be pinned to a full commit SHA. Dependabot checks `.github/workflows` weekly and opens update pull requests. Review the upstream release and changelog, verify the SHA belongs to the intended action version, and run the affected workflow checks before merging. Do not replace SHA pins with movable version tags. Apply security fixes promptly; periodically review pinned actions even if Dependabot has not opened a PR.
+
 ### Public Function Auth Gate
 
 The `pub-fn-auth-gate` CI job (`scripts/check-pub-fn-auth.sh`) runs on every push and pull request. It cross-references every **state-changing** public function listed in `contract-spec.json` against the Access Control Summary table in `SECURITY.md`. The build fails if any state-changing function is missing a row in that table.
@@ -352,9 +382,12 @@ License exceptions follow the same PR-based process but additionally require leg
 ## Coding Standards
 
 - **Error Messages**: All error messages must follow the [Error Message Style Guide](ERROR_STYLE_GUIDE.md).
+- **Linting & Formatting Standard**: Follow the [Shared Linting Baseline](docs/LINTING.md) across all Node.js and TypeScript packages (`frontend`, `agent`, `whatsapp`, `packages/admin-panel`, `packages/vault-ui`). Rust formatting (`cargo fmt --all -- --check`) is enforced in CI; global Prettier enforcement for JS/TS is intentionally omitted as a blocking CI check, with `.editorconfig`, `.prettierrc.json`, and `.prettierignore` provided as the baseline for edits.
+- **Scripts Index**: See [`scripts/README.md`](scripts/README.md) for script categories and mainnet safety warnings before running operational scripts.
 - **Architecture**: Ensure changes align with the project [Architecture Documentation](ARCHITECTURE.md).
 - **Events**: Every state change should emit a corresponding event as defined in [EVENTS.md](EVENTS.md).
 - **Safety**: Always use `checked_*` arithmetic operations for financial calculations.
+
 
 ## Submitting a Pull Request
 
@@ -367,4 +400,4 @@ License exceptions follow the same PR-based process but additionally require leg
 
 ---
 
-By contributing, you agree that your contributions will be licensed under the project's license.
+By contributing, you agree that your contributions will be licensed under the project's [MIT License](LICENSE).

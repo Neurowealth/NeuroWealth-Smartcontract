@@ -10,6 +10,37 @@ This changelog is tied to the vault contract `Version` storage value. Each relea
 
 ## [Unreleased]
 <!-- Add entries below. Format: `- Short description (Issue #N).` -->
+- **Fix `queue_withdrawal` divide-by-zero (Issue #1090):** when shares exist but
+  `TotalAssets` is zero (reachable after an owner-cosigned write-down),
+  `queue_withdrawal` now fails with `VaultError::NoAssetsToWithdraw` (code 9)
+  instead of aborting on a raw division by zero. No new error code.
+- **Fix `emergency_harvest` in multi-protocol mode (Issue #1091):** when
+  `CurrentProtocol` is `"multi"`, the withdrawn amount is now re-supplied to Blend
+  and the DEX by the stored allocation, mirroring `harvest`. Previously both venues
+  were fully exited and nothing was re-supplied, leaving all funds idle.
+- **Asset withdrawal event topic (Issue #1088):** `withdraw_asset` now publishes
+  `AssetWithdrawEvent` as `(TOPIC_ASSET_WITHDRAW, user, asset)`, matching the
+  documented indexed-topic schema and `deposit_asset`. Asset-filtering indexers
+  can now find and classify withdrawals; `EVENTS.md` documents both multi-asset
+  events.
+- **Deprecate `set_limits` (Issue #991; no behavior change):** `set_limits` is
+  marked `#[deprecated]` in favor of `set_caps` (or `set_tvl_cap`/
+  `set_user_deposit_cap`/`set_deposit_limits` individually), which use
+  clearer parameter names and a consistent `panic_with_error!` convention
+  instead of `set_limits`'s `Result`-returning style. See `DEPRECATION.md`
+  for the migration path. `set_limits` itself is unchanged and still
+  functions; only tests that exercise its own access control still call it.
+- **WhatsApp bot hardening (Issues #943, #944, #945, #946; no contract change):**
+  OTP challenges and sessions are persisted in Postgres (`whatsapp_otps`,
+  `whatsapp_sessions`) with atomic, replica-safe operations; custodial wallet
+  secrets use envelope encryption with a versioned KEK, `npm run rotate-keys`
+  and a custody threat model in `SECURITY.md`; the service validates its
+  environment on boot (`envGuard`), `check-no-production-defaults.py` covers
+  the new variables, and the inbound-webhook idempotency ledger lost in a
+  revert is restored with replay tests; README deploy/test commands now point
+  at scripts that exist. Requires applying
+  `20261016000000_whatsapp_otps_sessions_key_envelope.sql` (and
+  `20261015000000_whatsapp_inbound_webhooks.sql`) and setting `DATABASE_URL`.
 - **Per-leg rebalance slippage:** `rebalance`, `rebalance_multi`, and `harvest`
   now interpret `min_out` as a basis-point tolerance and derive an independent
   minimum for every supply/withdraw leg, including each multi-protocol venue.

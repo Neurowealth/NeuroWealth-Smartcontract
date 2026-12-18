@@ -1,4 +1,11 @@
 #!/bin/sh
 . "$(dirname "$0")/_/husky.sh"
 
-npm run lint
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+if [ -z "$(git -C "$REPO_ROOT" diff --cached --name-only --diff-filter=ACMR -- frontend/)" ]; then
+  exit 0
+fi
+
+npm --prefix "$REPO_ROOT/frontend" run typecheck
+npm --prefix "$REPO_ROOT/frontend" run lint
+npm --prefix "$REPO_ROOT/frontend" test

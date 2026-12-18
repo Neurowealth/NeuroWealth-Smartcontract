@@ -1,10 +1,31 @@
 {
   "name": "neurowealth-smartcontract",
+  "license": "MIT",
   "private": true,
+  "description": "NeuroWealth: AI-managed DeFi yield vault on Stellar Soroban (contracts, agent, WhatsApp bot, dashboard)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neurowealth/NeuroWealth-Smartcontract.git"
+  },
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
-    "test": "npm run build --workspace=@neurowealth/vault-client && npm run test --workspaces --if-present"
+    "build:vault-client": "npm run build --workspace=@neurowealth/vault-client",
+    "build:packages": "npm run build:vault-client && npm run build --workspaces --if-present",
+    "lint": "npm run lint:packages && npm run lint:frontend && npm run lint:agent && npm run lint:whatsapp",
+    "lint:packages": "npm run lint --workspaces --if-present",
+    "lint:frontend": "npm --prefix frontend run lint",
+    "lint:agent": "npm --prefix agent run lint",
+    "lint:whatsapp": "npm --prefix whatsapp run lint",
+    "typecheck": "npm run typecheck:packages && npm run typecheck:frontend && npm run typecheck:agent",
+    "typecheck:packages": "npm run build:vault-client && npm run typecheck --workspaces --if-present",
+    "typecheck:frontend": "npm --prefix frontend run typecheck",
+    "typecheck:agent": "npm --prefix agent run typecheck",
+    "test": "npm run build:vault-client && npm run test --workspaces --if-present",
+    "test:packages": "npm test",
+    "test:frontend": "npm --prefix frontend run test",
+    "test:agent": "npm --prefix agent run test",
+    "test:whatsapp": "npm run build:vault-client && npm --prefix whatsapp run test"
   }
 }

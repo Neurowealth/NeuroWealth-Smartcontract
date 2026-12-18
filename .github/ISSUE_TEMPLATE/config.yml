@@ -3,12 +3,12 @@ blank_issues_enabled: false
 
 # Contact links for common questions
 contact_links:
-  - name: Security Issues
-    url: https://github.com/NeuroWealth/NeuroWealth-Smartcontract/security/policy
-    about: Report security vulnerabilities responsibly
   - name: Documentation
     url: https://github.com/NeuroWealth/NeuroWealth-Smartcontract/blob/develop/CONTRIBUTING.md
     about: Review contribution guidelines and development setup
   - name: Architecture
     url: https://github.com/NeuroWealth/NeuroWealth-Smartcontract/blob/develop/ARCHITECTURE.md
     about: Understand the system architecture
+  - name: Report a security vulnerability (private)
+    url: https://github.com/Neurowealth/NeuroWealth-Smartcontract/security/advisories/new
+    about: Use only GitHub Private Vulnerability Reporting. Never disclose vulnerability details in public issues or pull requests. See SECURITY.md.

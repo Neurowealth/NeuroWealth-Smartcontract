@@ -8,7 +8,7 @@ import healthRouter, { configureHealthChecks } from './health';
 import logger from './logger';
 import { initializeTracing } from './tracing';
 import { submitAutoCompoundTx, submitRebalanceTx } from './sorobanTx';
-import { createDecisionId } from './rebalanceOperations';
+import { createDecisionId, PostgresRebalanceOperationRepository } from './rebalanceOperations';
 import { resolveExecutionMode } from './executionMode';
 import { RollupScheduler } from './dataRollup';
 import { WithdrawalKeeperScheduler } from './withdrawalKeeper';
@@ -22,7 +22,7 @@ initializeTracing();
 const app = express();
 const PORT = parseInt(process.env.PORT || '3001', 10);
 
-app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
 app.use(ipRateLimiter);
 app.use(userRateLimiter);
 app.use(healthRouter);
@@ -95,7 +95,7 @@ function startDecisionLoop(executionMode: 'live' | 'dry-run') {
         
         if (decisionToRebalance?.targetProtocol) {
           logger.info({ targetProtocol: decisionToRebalance.targetProtocol }, 'Submitting batch rebalance transaction');
-          await submitRebalanceTx(decisionToRebalance.targetProtocol, currentAllocation.apy, {
+          await submitRebalanceTx(decisionToRebalance.targetProtocol, decisionToRebalance.targetApy ?? currentAllocation.apy, {
             mode: executionMode,
             decisionId,
             snapshot: cycleSnapshot,
@@ -149,7 +149,15 @@ export async function gracefulShutdown(
   // 3. Stop accepting incoming HTTP connections and drain in-flight requests
   if (serverInstance) {
     await new Promise<void>((resolve) => {
+      const drainTimeoutMs = Math.max(1, Math.floor(options.timeoutMs * 0.9));
+      const drainTimer = setTimeout(() => {
+        logger.warn('HTTP server drain timed out; closing remaining connections');
+        serverInstance.closeAllConnections();
+        resolve();
+      }, drainTimeoutMs);
+
       serverInstance.close((err) => {
+        clearTimeout(drainTimer);
         if (err) {
           logger.warn({ error: err.message }, 'Error closing HTTP server');
         } else {
@@ -195,6 +203,29 @@ async function main() {
   } else {
     logger.warn('DATABASE_URL is not set; nightly rollup/cleanup job disabled');
   }
+
+  // Sweep rebalance operations orphaned by deadlines that fired while the DB
+  // transaction was still in flight (#1120): a `prepared` row would otherwise
+  // never advance.
+  const STALE_OPERATION_AGE_MS = Number.parseInt(
+    process.env.AGENT_STALE_OPERATION_AGE_MS || String(24 * 60 * 60 * 1000),
+    10,
+  );
+  const STALE_OPERATION_SWEEP_MS = 30 * 60 * 1000;
+  const sweepStaleOperations = async (): Promise<void> => {
+    try {
+      const repository = new PostgresRebalanceOperationRepository(pool);
+      const swept = await repository.sweepStale({ olderThanMs: STALE_OPERATION_AGE_MS });
+      if (swept > 0) logger.info({ swept }, 'Swept stale rebalance operations');
+    } catch (error) {
+      logger.warn(
+        { error: error instanceof Error ? error.message : String(error) },
+        'Stale rebalance operation sweep failed',
+      );
+    }
+  };
+  void sweepStaleOperations();
+  setInterval(() => { void sweepStaleOperations(); }, STALE_OPERATION_SWEEP_MS).unref?.();
 
   // Initialize withdrawal queue keeper if vault contract and agent key are configured
   const vaultContractId = process.env.VAULT_CONTRACT_ID;

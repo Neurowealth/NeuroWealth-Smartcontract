@@ -1,6 +1,13 @@
 {
   "name": "@neurowealth/bridge",
+  "license": "MIT",
   "version": "1.0.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neurowealth/NeuroWealth-Smartcontract.git",
+    "directory": "packages/bridge"
+  },
   "description": "Cross-chain bridging via Axelar (Stellar ↔ Ethereum)",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -11,7 +18,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@neurowealth/vault-client": "^1.0.0",
+    "@neurowealth/vault-client": "file:../vault-client",
     "@stellar/stellar-sdk": "^12.3.0",
     "ethers": "^6.8.0",
     "axios": "^1.6.0",

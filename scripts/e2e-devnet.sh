@@ -31,7 +31,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ARTIFACTS_DIR="$SCRIPT_DIR/e2e-artifacts"
-WASM_PATH="$REPO_ROOT/neurowealth-vault/target/wasm32-unknown-unknown/release/neurowealth_vault.wasm"
+DEFAULT_TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/neurowealth-vault/target}"
+WASM_PATH="${WASM_PATH:-$DEFAULT_TARGET_DIR/wasm32-unknown-unknown/release/neurowealth_vault.wasm}"
 
 SOROBAN_RPC_URL="${SOROBAN_RPC_URL:-https://soroban-testnet.stellar.org}"
 SOROBAN_NETWORK_PASSPHRASE="${SOROBAN_NETWORK_PASSPHRASE:-Test SDF Network ; September 2015}"
@@ -81,9 +82,9 @@ run_soroban() {
   local description="$1"
   shift
   log "Running: $description"
-  log "  Command: stellar $*"
+  log "  Command: $CLI $*"
   local output
-  if output=$(timeout "$TIMEOUT_SECS" stellar "$@" 2>&1); then
+  if output=$(timeout "$TIMEOUT_SECS" "$CLI" "$@" 2>&1); then
     log "  OK"
     echo "$output"
     return 0
@@ -135,8 +136,12 @@ if [[ ! -f "$WASM_PATH" ]]; then
   log "Building contract..."
   (cd "$REPO_ROOT/neurowealth-vault" && \
     RUSTFLAGS="-C target-cpu=mvp" cargo build \
+      -p neurowealth-vault \
       --target wasm32-unknown-unknown \
       --release)
+  if command -v wasm-opt &>/dev/null && [[ -f "$WASM_PATH" ]]; then
+    wasm-opt --strip-target-features "$WASM_PATH" -o "$WASM_PATH"
+  fi
 fi
 
 if [[ ! -f "$WASM_PATH" ]]; then
@@ -149,10 +154,85 @@ save_artifact "wasm_hash.txt" "$(sha256sum "$WASM_PATH" 2>/dev/null || shasum -a
 
 # Validate storage layout metadata
 log "Validating contract DataKey storage layout metadata..."
-python3 "$SCRIPT_DIR/check-storage-layout.py" "$WASM_PATH" "$WASM_PATH" \
-  --output "$ARTIFACTS_DIR/storage_layout_diff.txt" || {
-  log "ERROR: Storage layout check failed."
+BASELINE_WASM="${BASELINE_WASM_PATH:-}"
+if [ -z "$BASELINE_WASM" ] && [ -f "$SCRIPT_DIR/../target/wasm32-unknown-unknown/release/neurowealth_vault_baseline.wasm" ]; then
+  BASELINE_WASM="$SCRIPT_DIR/../target/wasm32-unknown-unknown/release/neurowealth_vault_baseline.wasm"
+fi
+
+if [ -n "$BASELINE_WASM" ] && [ -f "$BASELINE_WASM" ]; then
+  log "Comparing candidate WASM against baseline: $BASELINE_WASM"
+  python3 "$SCRIPT_DIR/check-storage-layout.py" "$BASELINE_WASM" "$WASM_PATH" \
+    --output "$ARTIFACTS_DIR/storage_layout_diff.txt" || {
+    log "ERROR: Storage layout check failed against baseline."
+    exit 1
+  }
+else
+  log "No baseline WASM provided; inspecting candidate DataKey schema..."
+  python3 "$SCRIPT_DIR/check-storage-layout.py" "$WASM_PATH" "$WASM_PATH" \
+    --allow-identical \
+    --output "$ARTIFACTS_DIR/storage_layout_diff.txt" || {
+    log "ERROR: Storage layout check failed."
+    exit 1
+  }
+fi
+
+# Record an infrastructure (non-contract) failure so CI can tell it apart from a
+# contract regression, then abort. See issue #1205.
+infra_fail() {
+  local step="$1" detail="$2"
+  record_fail "$step" "$detail"
+  save_artifact "infra_failure.txt" "$step: $detail"
+  log "ERROR: infrastructure failure during '$step' — this is NOT a contract regression."
   exit 1
+}
+
+# Register the 'testnet' network explicitly so identity commands do not depend
+# on the CLI version shipping it as a built-in default. Safe to re-run.
+configure_network() {
+  local output
+  if output=$(stellar network add testnet \
+      --rpc-url "$SOROBAN_RPC_URL" \
+      --network-passphrase "$SOROBAN_NETWORK_PASSPHRASE" 2>&1); then
+    log "Network 'testnet' configured (RPC: $SOROBAN_RPC_URL)"
+  else
+    log "Network 'testnet' not re-added (may already exist): $output"
+  fi
+}
+
+# Fund an identity via Friendbot, retrying on transient failures. A single flaky
+# Friendbot call must not leave an unfunded identity that fails later steps.
+fund_identity() {
+  local name="$1" attempt output
+  for attempt in 1 2 3 4; do
+    if output=$(stellar keys fund "$name" --network testnet 2>&1); then
+      log "Identity '$name' funded (attempt $attempt)"
+      return 0
+    fi
+    log "Funding '$name' failed (attempt $attempt/4): $output"
+    log "Retrying in $((attempt * 5))s..."
+    sleep $((attempt * 5))
+  done
+  log "WARNING: could not fund '$name' via Friendbot after 4 attempts"
+  return 1
+}
+
+# Make sure a local identity exists and is funded. Fails loudly (instead of the
+# previous silent `set -e` exit) when the identity cannot be created or funded.
+ensure_identity() {
+  local name="$1" output
+  if stellar keys address "$name" >/dev/null 2>&1; then
+    log "Identity '$name' already exists, reusing it"
+  else
+    log "Generating fresh testnet identity '$name'..."
+    if ! output=$(stellar keys generate "$name" --network testnet 2>&1); then
+      infra_fail "identity_setup_$name" "could not generate identity: $output"
+    fi
+  fi
+  if ! stellar keys address "$name" >/dev/null 2>&1; then
+    infra_fail "identity_setup_$name" "identity not found after generation"
+  fi
+  fund_identity "$name" || \
+    infra_fail "identity_funding_$name" "Friendbot funding failed after 4 attempts"
 }
 
 # ---------------------------------------------------------------------------
@@ -161,28 +241,26 @@ python3 "$SCRIPT_DIR/check-storage-layout.py" "$WASM_PATH" "$WASM_PATH" \
 
 log_section "IDENTITY SETUP"
 
+configure_network
+
 # Generate or use provided identities
 if [[ -n "${SOROBAN_SECRET_KEY:-}" ]]; then
   log "Using provided SOROBAN_SECRET_KEY for 'e2e-deployer'"
   stellar keys add e2e-deployer --secret-key "$SOROBAN_SECRET_KEY" \
     --network testnet 2>/dev/null || true
+  stellar keys address e2e-deployer >/dev/null 2>&1 || \
+    infra_fail "identity_setup_e2e-deployer" "could not import SOROBAN_SECRET_KEY"
 else
-  log "Generating fresh testnet identity 'e2e-deployer'..."
-  stellar keys generate e2e-deployer --network testnet --fund 2>/dev/null || {
-    log "Identity may already exist, continuing..."
-  }
+  ensure_identity e2e-deployer
 fi
 
-DEPLOYER_ADDR=$(stellar keys address e2e-deployer 2>/dev/null)
+DEPLOYER_ADDR=$(stellar keys address e2e-deployer)
 log "Deployer address: $DEPLOYER_ADDR"
 save_artifact "deployer_address.txt" "$DEPLOYER_ADDR"
 
 # Generate a separate user identity for deposit/withdraw tests
-log "Generating testnet identity 'e2e-user'..."
-stellar keys generate e2e-user --network testnet --fund 2>/dev/null || {
-  log "User identity may already exist, continuing..."
-}
-USER_ADDR=$(stellar keys address e2e-user 2>/dev/null)
+ensure_identity e2e-user
+USER_ADDR=$(stellar keys address e2e-user)
 log "User address: $USER_ADDR"
 save_artifact "user_address.txt" "$USER_ADDR"
 
@@ -192,9 +270,13 @@ save_artifact "user_address.txt" "$USER_ADDR"
 
 log_section "SCENARIO: CONTRACT DEPLOYMENT"
 
+DEPLOY_SALT=$(python3 -c "import os; print(os.urandom(32).hex())")
+log "Using deployment salt: $DEPLOY_SALT"
+
 DEPLOY_OUTPUT=$(run_soroban "Deploy vault contract" \
   contract deploy \
   --wasm "$WASM_PATH" \
+  --salt "$DEPLOY_SALT" \
   --source e2e-deployer \
   --network testnet) || {
   record_fail "contract_deploy" "Failed to deploy contract: $DEPLOY_OUTPUT"
@@ -254,8 +336,11 @@ INIT_OUTPUT=$(run_soroban "Initialize vault" \
   --network testnet \
   -- \
   initialize \
+  --deployer "$DEPLOYER_ADDR" \
+  --owner "$DEPLOYER_ADDR" \
   --agent "$DEPLOYER_ADDR" \
-  --usdc_token "$USDC_TOKEN_ID" 2>&1) || {
+  --usdc_token "$USDC_TOKEN_ID" \
+  --salt "$DEPLOY_SALT" 2>&1) || {
   record_fail "initialize" "Init failed: $INIT_OUTPUT"
   exit 1
 }
@@ -270,16 +355,29 @@ REINIT_OUTPUT=$(run_soroban "Verify double-init prevention" \
   --network testnet \
   -- \
   initialize \
+  --deployer "$DEPLOYER_ADDR" \
+  --owner "$DEPLOYER_ADDR" \
   --agent "$DEPLOYER_ADDR" \
-  --usdc_token "$USDC_TOKEN_ID" 2>&1) && {
+  --usdc_token "$USDC_TOKEN_ID" \
+  --salt "$DEPLOY_SALT" 2>&1) && {
   record_fail "initialize_idempotent" "Double-init should have failed but succeeded"
 } || {
-  if echo "$REINIT_OUTPUT" | grep -qi "already initialized\|Already initialized\|Error\|error\|panic\|failed"; then
+  if grep -qi "already initialized\|Already initialized\|Error\|error\|panic\|failed" <<< "$REINIT_OUTPUT"; then
     record_pass "initialize (double-init correctly rejected)"
   else
     record_fail "initialize_idempotent" "Unexpected output: $REINIT_OUTPUT"
   fi
 }
+
+# Disable minimum holding period for immediate E2E deposit + withdraw verification
+run_soroban "Disable minimum holding period for E2E immediate withdrawal tests" \
+  contract invoke \
+  --id "$CONTRACT_ID" \
+  --source e2e-deployer \
+  --network testnet \
+  -- \
+  set_min_holding_period \
+  --ledgers 0 >/dev/null 2>&1 || true
 
 record_pass "initialize"
 
@@ -308,7 +406,7 @@ DEPOSIT_OUTPUT=$(run_soroban "Deposit $DEPOSIT_AMOUNT into vault" \
 
 save_artifact "tx_deposit.txt" "$DEPOSIT_OUTPUT"
 
-if echo "$DEPOSIT_OUTPUT" | grep -qv "FAILED"; then
+if ! grep -qiE "FAILED|error" <<< "$DEPOSIT_OUTPUT"; then
   record_pass "deposit_basic ($DEPOSIT_AMOUNT)"
 fi
 
@@ -335,7 +433,7 @@ WITHDRAW_OUTPUT=$(run_soroban "Withdraw $WITHDRAW_AMOUNT from vault" \
 
 save_artifact "tx_withdraw.txt" "$WITHDRAW_OUTPUT"
 
-if echo "$WITHDRAW_OUTPUT" | grep -qv "FAILED"; then
+if ! grep -qiE "FAILED|error" <<< "$WITHDRAW_OUTPUT"; then
   record_pass "withdraw_basic ($WITHDRAW_AMOUNT)"
 fi
 
@@ -359,7 +457,7 @@ PAUSE_OUTPUT=$(run_soroban "Pause vault" \
 
 save_artifact "tx_pause.txt" "$PAUSE_OUTPUT"
 
-if echo "$PAUSE_OUTPUT" | grep -qv "FAILED\|error\|Error"; then
+if ! grep -qiE "FAILED|error" <<< "$PAUSE_OUTPUT"; then
   record_pass "pause"
 fi
 
@@ -375,7 +473,7 @@ PAUSED_DEPOSIT_OUTPUT=$(run_soroban "Attempt deposit while paused (should fail)"
   --amount "10000000" 2>&1) && {
   record_fail "pause_blocks_deposit" "Deposit should have failed while paused"
 } || {
-  if echo "$PAUSED_DEPOSIT_OUTPUT" | grep -qi "paused\|Error\|error\|panic"; then
+  if grep -qi "paused\|Error\|error\|panic" <<< "$PAUSED_DEPOSIT_OUTPUT"; then
     record_pass "pause_blocks_deposit"
   else
     record_fail "pause_blocks_deposit" "Unexpected error: $PAUSED_DEPOSIT_OUTPUT"
@@ -398,7 +496,7 @@ UNPAUSE_OUTPUT=$(run_soroban "Unpause vault" \
 
 save_artifact "tx_unpause.txt" "$UNPAUSE_OUTPUT"
 
-if echo "$UNPAUSE_OUTPUT" | grep -qv "FAILED\|error\|Error"; then
+if ! grep -qiE "FAILED|error" <<< "$UNPAUSE_OUTPUT"; then
   record_pass "unpause"
 fi
 
@@ -417,7 +515,7 @@ POST_UNPAUSE_DEPOSIT=$(run_soroban "Deposit after unpause" \
 
 save_artifact "tx_deposit_after_unpause.txt" "$POST_UNPAUSE_DEPOSIT"
 
-if echo "$POST_UNPAUSE_DEPOSIT" | grep -qv "FAILED\|error\|Error"; then
+if ! grep -qiE "FAILED|error" <<< "$POST_UNPAUSE_DEPOSIT"; then
   record_pass "deposit_after_unpause"
 fi
 
@@ -435,6 +533,7 @@ REBALANCE_OUTPUT=$(run_soroban "Rebalance to 'none' protocol" \
   --network testnet \
   -- \
   rebalance \
+  --agent "$DEPLOYER_ADDR" \
   --protocol "none" \
   --expected_apy "0" \
   --min_out "0" 2>&1) || {
@@ -444,7 +543,7 @@ REBALANCE_OUTPUT=$(run_soroban "Rebalance to 'none' protocol" \
 
 save_artifact "tx_rebalance.txt" "$REBALANCE_OUTPUT"
 
-if echo "$REBALANCE_OUTPUT" | grep -qv "FAILED"; then
+if ! grep -qiE "FAILED|error" <<< "$REBALANCE_OUTPUT"; then
   record_pass "rebalance_none"
 fi
 
@@ -468,7 +567,7 @@ WITHDRAW_ALL_OUTPUT=$(run_soroban "Withdraw all remaining funds" \
 
 save_artifact "tx_withdraw_all.txt" "$WITHDRAW_ALL_OUTPUT"
 
-if echo "$WITHDRAW_ALL_OUTPUT" | grep -qv "FAILED"; then
+if ! grep -qiE "FAILED|error" <<< "$WITHDRAW_ALL_OUTPUT"; then
   record_pass "withdraw_all"
 fi
 
@@ -480,6 +579,12 @@ log_section "SCENARIO 7: EVENT VERIFICATION"
 
 # Fetch recent events for our contract using the CLI
 EVENTS_OUTPUT=$(run_soroban "Fetch contract events" \
+  events \
+  --id "$CONTRACT_ID" \
+  --network testnet \
+  --start-ledger 0 \
+  --count 50 2>&1) || \
+EVENTS_OUTPUT=$(run_soroban "Fetch contract events (legacy CLI)" \
   contract events \
   --id "$CONTRACT_ID" \
   --network testnet \
@@ -498,7 +603,7 @@ EVENTS_FOUND=0
 EVENTS_MISSING=""
 
 for evt in "${EXPECTED_EVENTS[@]}"; do
-  if echo "$EVENTS_OUTPUT" | grep -qi "$evt"; then
+  if grep -qi "$evt" <<< "$EVENTS_OUTPUT"; then
     EVENTS_FOUND=$((EVENTS_FOUND + 1))
   else
     EVENTS_MISSING+="$evt "
@@ -507,7 +612,7 @@ done
 
 if [[ $EVENTS_FOUND -ge 3 ]]; then
   record_pass "event_verification ($EVENTS_FOUND/${#EXPECTED_EVENTS[@]} events found)"
-elif echo "$EVENTS_OUTPUT" | grep -qi "unavailable\|unsupported\|error"; then
+elif grep -qi "unavailable\|unsupported\|error" <<< "$EVENTS_OUTPUT"; then
   log "Skipping event verification — RPC does not support event queries"
   record_pass "event_verification (skipped — RPC limitation)"
 else
@@ -544,7 +649,7 @@ if [[ "${E2E_TEST_TIMELOCK:-}" == "true" ]]; then
 
   save_artifact "tx_update_agent_propose.txt" "$UPDATE_AGENT_OUTPUT"
 
-  if echo "$UPDATE_AGENT_OUTPUT" | grep -qv "FAILED\|error\|Error"; then
+  if ! grep -qiE "FAILED|error" <<< "$UPDATE_AGENT_OUTPUT"; then
     record_pass "update_agent_propose"
 
     # Verify agent is unchanged before confirmation
@@ -585,7 +690,7 @@ if [[ "${E2E_TEST_TIMELOCK:-}" == "true" ]]; then
 
     save_artifact "tx_confirm_agent_update.txt" "$CONFIRM_OUTPUT"
 
-    if echo "$CONFIRM_OUTPUT" | grep -qv "FAILED\|error\|Error"; then
+    if ! grep -qiE "FAILED|error" <<< "$CONFIRM_OUTPUT"; then
       record_pass "confirm_agent_update"
 
       # Verify agent is now updated
@@ -619,8 +724,8 @@ fi
 if [[ "${E2E_TEST_TIMELOCK:-}" == "true" ]]; then
   log_section "SCENARIO 9: UPGRADE TIMELOCK"
 
-  # Create a fake WASM hash for testing (32 bytes)
-  FAKE_WASM_HASH="0000000000000000000000000000000000000000000000000000000000000000"
+  # Create a non-zero fake WASM hash for testing (32 bytes)
+  FAKE_WASM_HASH="0101010101010101010101010101010101010101010101010101010101010101"
 
   # Schedule upgrade (step 1 of 2)
   SCHEDULE_OUTPUT=$(run_soroban "Schedule upgrade" \
@@ -637,7 +742,7 @@ if [[ "${E2E_TEST_TIMELOCK:-}" == "true" ]]; then
 
   save_artifact "tx_schedule_upgrade.txt" "$SCHEDULE_OUTPUT"
 
-  if echo "$SCHEDULE_OUTPUT" | grep -qv "FAILED\|error\|Error"; then
+  if ! grep -qiE "FAILED|error" <<< "$SCHEDULE_OUTPUT"; then
     record_pass "schedule_upgrade"
     log "Upgrade scheduled. Execution requires waiting for the 24-hour timelock."
     log "To complete the test, run this script again after the timelock expires."
@@ -670,7 +775,7 @@ if [[ "${E2E_TEST_TIMELOCK:-}" == "true" ]]; then
 
       save_artifact "tx_execute_upgrade.txt" "$EXEC_OUTPUT"
 
-      if echo "$EXEC_OUTPUT" | grep -qv "FAILED\|error\|Error"; then
+      if ! grep -qiE "FAILED|error" <<< "$EXEC_OUTPUT"; then
         record_pass "execute_upgrade"
         log "Upgrade successfully executed."
         rm -f "$ARTIFACTS_DIR/upgrade_timelock_note.txt"
@@ -705,7 +810,7 @@ if [[ "${E2E_TEST_TIMELOCK:-}" == "true" ]]; then
 
       save_artifact "tx_cancel_upgrade.txt" "$CANCEL_OUTPUT"
 
-      if echo "$CANCEL_OUTPUT" | grep -qv "FAILED\|error\|Error"; then
+      if ! grep -qiE "FAILED|error" <<< "$CANCEL_OUTPUT"; then
         record_pass "cancel_upgrade"
         log "Upgrade successfully cancelled."
         rm -f "$ARTIFACTS_DIR/upgrade_timelock_note.txt"

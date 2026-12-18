@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Keypair, nativeToScVal } from '@stellar/stellar-sdk';
+import { nativeToScVal } from '@stellar/stellar-sdk';
 
-/** stellar.ts reads NEXT_PUBLIC_VAULT_CONTRACT_ID at module load and throws if
- * unset, so the env must be stubbed and the module freshly imported per test. */
+/** stellar.ts validates public config at module load, so tests freshly import it. */
 async function importStellar() {
   vi.resetModules();
   return import('./stellar');
@@ -13,14 +12,18 @@ describe('stellar module env validation', () => {
     vi.unstubAllEnvs();
   });
 
-  it('throws at import time when NEXT_PUBLIC_VAULT_CONTRACT_ID is unset', async () => {
+  it('lists every missing public config variable at import time', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SOROBAN_RPC_URL', '');
+    vi.stubEnv('NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE', '');
     vi.stubEnv('NEXT_PUBLIC_VAULT_CONTRACT_ID', '');
-    await expect(importStellar()).rejects.toThrow(/NEXT_PUBLIC_VAULT_CONTRACT_ID must be set/);
+    await expect(importStellar()).rejects.toThrow(
+      /NEXT_PUBLIC_SOROBAN_RPC_URL, NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE, NEXT_PUBLIC_VAULT_CONTRACT_ID/,
+    );
   });
 });
 
 describe('stellar lib fetchVaultState (#753)', () => {
-  const dummyUser = Keypair.random().publicKey();
+  const dummyUser = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
 
   beforeEach(() => {
     vi.restoreAllMocks();

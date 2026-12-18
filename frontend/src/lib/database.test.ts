@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const { fromMock } = vi.hoisted(() => ({ fromMock: vi.fn() }));
+const { fromMock } = vi.hoisted(() => ({
+  fromMock: vi.fn(),
+}));
 
 vi.mock('./supabase', () => ({
   supabase: { from: fromMock },
@@ -119,21 +121,33 @@ describe('getPortfolioValueHistory', () => {
     await expect(getPortfolioValueHistory(USER_ADDRESS)).resolves.toEqual([]);
   });
 
-  it('maps snapshots into chart points with a computed yield delta', async () => {
-    fromMock.mockReturnValueOnce(chainable({ data: { id: 'user-1' } })).mockReturnValueOnce(
-      chainable({
-        data: [
-          { total_assets: '100', timestamp: '2026-01-01T00:00:00Z' },
-          { total_assets: '110.5', timestamp: '2026-01-02T00:00:00Z' },
-        ],
-      }),
-    );
+  it('maps daily snapshots to their recorded earnings, excluding balance changes', async () => {
+    const snapshotsChain = chainable({
+      data: [
+        { total_assets: '145', timestamp: '2026-01-03T00:00:00Z' },
+        { total_assets: '162.5', timestamp: '2026-01-02T23:00:00Z' },
+        { total_assets: '160', timestamp: '2026-01-02T12:00:00Z' },
+        { total_assets: '100', timestamp: '2026-01-01T00:00:00Z' },
+      ],
+    });
+    fromMock.mockReturnValueOnce(chainable({ data: { id: 'user-1' } })).mockReturnValueOnce(snapshotsChain);
+    const earningsChain = chainable({
+      data: [
+        { daily_earnings: '2.5', date: '2026-01-02' },
+        { daily_earnings: '3.75', date: '2026-01-03' },
+      ],
+    });
+    fromMock.mockReturnValueOnce(earningsChain);
 
     const result = await getPortfolioValueHistory(USER_ADDRESS);
 
+    expect(snapshotsChain.order).toHaveBeenCalledWith('timestamp', { ascending: false });
+    expect(snapshotsChain.limit).toHaveBeenCalledWith(30);
+    expect(earningsChain.gte).toHaveBeenCalledWith('date', '2026-01-01');
     expect(result).toEqual([
-      { date: 'Jan 1', value: 100, yield: 100 },
-      { date: 'Jan 2', value: 110.5, yield: 10.5 },
+      { date: 'Jan 1', value: 100, yield: 0 },
+      { date: 'Jan 2', value: 162.5, yield: 2.5 },
+      { date: 'Jan 3', value: 145, yield: 3.75 },
     ]);
   });
 });
@@ -168,6 +182,34 @@ describe('getRecentTransactions', () => {
     expect(result).toEqual([]);
     expect(server.getEvents).toHaveBeenCalled();
     expect(fromMock).not.toHaveBeenCalled();
+  });
+
+  it('stamps RPC history with the real ledger close time, never a fabricated one (#930)', async () => {
+    const { nativeToScVal } = await import('@stellar/stellar-sdk');
+    vi.unstubAllEnvs();
+    vi.stubEnv('NEXT_PUBLIC_VAULT_CONTRACT_ID', 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4');
+    const ledgerClosedAt = '2024-03-05T14:30:00Z';
+    vi.mocked(server.getLatestLedger).mockResolvedValue({ sequence: 100000 } as never);
+    vi.mocked(server.getEvents).mockResolvedValue({
+      events: [{
+        type: 'contract',
+        id: 'evt-1',
+        txHash: 'abc123',
+        ledgerClosedAt,
+        topic: [nativeToScVal('deposit', { type: 'symbol' })],
+        value: nativeToScVal({ user: USER_ADDRESS, amount: 25_000_000 }),
+      }],
+    } as never);
+
+    const [record] = await getRecentTransactions(USER_ADDRESS);
+
+    expect(record.timestamp).toBe(new Date(ledgerClosedAt).toLocaleString('en-US', {
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit',
+    }));
+    expect(record.timestamp).not.toContain('RPC Fallback');
+    expect(record.amount).toBe(2.5);
+    expect(record.type).toBe('deposit');
   });
 
   it('merges deposits and withdrawals sorted by timestamp descending, capped at 10', async () => {
