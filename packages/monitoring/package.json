@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@neurowealth/vault-client": "file:../vault-client",
-    "@stellar/stellar-sdk": "^12.3.0",
+    "@stellar/stellar-sdk": "^16.1.0",
     "axios": "^1.6.0",
     "dotenv": "^16.3.0",
     "pino": "^8.16.0",

@@ -28,13 +28,12 @@ jest.mock("@neurowealth/vault-client", () => ({
 
 // Mock Stellar SDK
 jest.mock("@stellar/stellar-sdk", () => ({
-  ...jest.requireActual("@stellar/stellar-sdk"),
   Keypair: {
     random: jest.fn(() => ({
       publicKey: jest.fn(() => "GTEST_PUBLIC_KEY"),
     })),
   },
-  SorobanRpc: {
+  rpc: {
     Server: jest.fn(function () {
       this.getLatestLedger = jest.fn();
     }),
@@ -79,9 +78,9 @@ describe("MetricsCollector", () => {
   describe("collectMetrics", () => {
     it("should collect all metrics successfully", async () => {
       // Setup mock server
-      const mockServer = new (StellarSdk.SorobanRpc.Server as jest.Mock)();
+      const mockServer = new (StellarSdk.rpc.Server as unknown as jest.Mock)();
       mockServer.getLatestLedger.mockResolvedValue({ sequence: 1000 });
-      (StellarSdk.SorobanRpc.Server as jest.Mock).mockImplementation(() => mockServer);
+      (StellarSdk.rpc.Server as unknown as jest.Mock).mockImplementation(() => mockServer);
 
       // Setup vault client mocks
       mockVaultClient.get_total_assets.mockResolvedValue(100000000000n);
@@ -115,9 +114,9 @@ describe("MetricsCollector", () => {
     });
 
     it("should calculate share price correctly", async () => {
-      const mockServer = new (StellarSdk.SorobanRpc.Server as jest.Mock)();
+      const mockServer = new (StellarSdk.rpc.Server as unknown as jest.Mock)();
       mockServer.getLatestLedger.mockResolvedValue({ sequence: 1000 });
-      (StellarSdk.SorobanRpc.Server as jest.Mock).mockImplementation(() => mockServer);
+      (StellarSdk.rpc.Server as unknown as jest.Mock).mockImplementation(() => mockServer);
 
       mockVaultClient.get_total_assets.mockResolvedValue(150000000000n);
       mockVaultClient.get_total_shares.mockResolvedValue(100000000000n);
@@ -138,9 +137,9 @@ describe("MetricsCollector", () => {
     });
 
     it("should handle zero shares for share price calculation", async () => {
-      const mockServer = new (StellarSdk.SorobanRpc.Server as jest.Mock)();
+      const mockServer = new (StellarSdk.rpc.Server as unknown as jest.Mock)();
       mockServer.getLatestLedger.mockResolvedValue({ sequence: 1000 });
-      (StellarSdk.SorobanRpc.Server as jest.Mock).mockImplementation(() => mockServer);
+      (StellarSdk.rpc.Server as unknown as jest.Mock).mockImplementation(() => mockServer);
 
       mockVaultClient.get_total_assets.mockResolvedValue(100000000000n);
       mockVaultClient.get_total_shares.mockResolvedValue(0n);
@@ -160,9 +159,9 @@ describe("MetricsCollector", () => {
     });
 
     it("should include pending upgrade when present", async () => {
-      const mockServer = new (StellarSdk.SorobanRpc.Server as jest.Mock)();
+      const mockServer = new (StellarSdk.rpc.Server as unknown as jest.Mock)();
       mockServer.getLatestLedger.mockResolvedValue({ sequence: 1000 });
-      (StellarSdk.SorobanRpc.Server as jest.Mock).mockImplementation(() => mockServer);
+      (StellarSdk.rpc.Server as unknown as jest.Mock).mockImplementation(() => mockServer);
 
       const pendingUpgrade = {
         wasm_hash: "abc123def456",
@@ -189,17 +188,17 @@ describe("MetricsCollector", () => {
     });
 
     it("should handle RPC errors gracefully", async () => {
-      const mockServer = new (StellarSdk.SorobanRpc.Server as jest.Mock)();
+      const mockServer = new (StellarSdk.rpc.Server as unknown as jest.Mock)();
       mockServer.getLatestLedger.mockRejectedValue(new Error("RPC connection failed"));
-      (StellarSdk.SorobanRpc.Server as jest.Mock).mockImplementation(() => mockServer);
+      (StellarSdk.rpc.Server as unknown as jest.Mock).mockImplementation(() => mockServer);
 
       await expect(collector.collectMetrics()).rejects.toThrow("RPC connection failed");
     });
 
     it("should store metrics in lastMetrics", async () => {
-      const mockServer = new (StellarSdk.SorobanRpc.Server as jest.Mock)();
+      const mockServer = new (StellarSdk.rpc.Server as unknown as jest.Mock)();
       mockServer.getLatestLedger.mockResolvedValue({ sequence: 1000 });
-      (StellarSdk.SorobanRpc.Server as jest.Mock).mockImplementation(() => mockServer);
+      (StellarSdk.rpc.Server as unknown as jest.Mock).mockImplementation(() => mockServer);
 
       mockVaultClient.get_total_assets.mockResolvedValue(100000000000n);
       mockVaultClient.get_total_shares.mockResolvedValue(50000000000n);
