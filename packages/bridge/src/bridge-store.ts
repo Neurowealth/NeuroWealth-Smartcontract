@@ -5,7 +5,6 @@
 import pino from "pino";
 import {
   StoredBridgeTransfer,
-  BridgeTransfer,
   BridgeStatus,
   BridgeTransferPatch,
 } from "./types";
@@ -139,7 +138,7 @@ export class SqlBridgeStore implements BridgeStore {
   constructor(private dbClient: any) {} // Replace with actual DB client type
 
   async save(transfer: StoredBridgeTransfer): Promise<void> {
-    const { data, error } = await this.dbClient
+    const { error } = await this.dbClient
       .from("bridge_transfers")
       .insert([transfer]);
 

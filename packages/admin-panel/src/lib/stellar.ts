@@ -65,7 +65,10 @@ export async function signWithFreighter(xdr: string, network: NetworkType) {
 
 // Soroban RPC client
 export function getSorobanServer(network: NetworkType) {
-  return new StellarSdk.SorobanRpc.Server(NETWORKS[network].rpcUrl);
+  const rpcUrl = NETWORKS[network].rpcUrl;
+  return new StellarSdk.rpc.Server(rpcUrl, {
+    allowHttp: rpcUrl.startsWith("http://"),
+  });
 }
 
 // Type definitions for Freighter

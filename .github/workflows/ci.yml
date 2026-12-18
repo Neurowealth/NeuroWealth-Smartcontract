@@ -179,7 +179,7 @@ jobs:
           - name: "WhatsApp Typecheck, Lint & Tests"
             step: "whatsapp-check"
             working_directory: "whatsapp"
-          - name: "Bridge Typecheck & Tests"
+          - name: "Bridge Typecheck, Lint & Tests"
             step: "bridge-check"
             working_directory: "packages/bridge"
           - name: "Monitoring Typecheck, Lint & Tests"
@@ -305,6 +305,7 @@ jobs:
               (cd ../vault-client && npm ci && npm run build)
               npm ci
               npm run typecheck
+              npm run lint
               npm test
               ;;
             monitoring-check)

@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 18+ and npm
+- Node.js 20+ and npm
 - Stellar contract address (from vault deployment)
 - Freighter wallet extension installed in browser
 - Valid RPC endpoint (testnet/mainnet/devnet)
@@ -68,7 +68,7 @@ vercel deploy --prod
 Create `Dockerfile`:
 
 ```dockerfile
-FROM node:18-alpine
+FROM node:20-alpine
 
 WORKDIR /app
 
