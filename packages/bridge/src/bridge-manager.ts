@@ -20,7 +20,6 @@ import {
   BridgeChain,
   BridgeTransferPatch,
   INITIAL_STAGE,
-  TransferStage,
 } from "./types";
 import { BridgeStore, InMemoryBridgeStore, isTerminalStatus } from "./bridge-store";
 import { redactTransfer, sanitizeErrorMessage } from "./redaction";
