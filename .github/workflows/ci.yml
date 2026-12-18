@@ -83,6 +83,9 @@ jobs:
           - name: "Vault UI Accessibility & Notifications"
             step: "vault-ui-test"
             working_directory: "packages/vault-ui"
+          - name: "Vault UI Typecheck"
+            step: "vault-ui-typecheck"
+            working_directory: "packages/vault-ui"
           - name: "Frontend Lint"
             step: "frontend-lint"
             working_directory: "frontend"
@@ -178,6 +181,10 @@ jobs:
             vault-ui-test)
               npm ci --prefix ../..
               npm test --prefix ../.. --workspace=@neurowealth/vault-ui
+              ;;
+            vault-ui-typecheck)
+              npm ci --prefix ../..
+              npm run typecheck --prefix ../.. --workspace=@neurowealth/vault-ui
               ;;
             frontend-lint)
               npm ci
@@ -335,6 +342,10 @@ jobs:
 
       - name: Typecheck ${{ matrix.package }}
         run: npm run typecheck --workspace=${{ matrix.workspace }}
+
+      - name: Lint admin-panel
+        if: matrix.package == 'admin-panel'
+        run: npm run lint --workspace=${{ matrix.workspace }}
 
       - name: Test ${{ matrix.package }}
         run: npm test --workspace=${{ matrix.workspace }}
