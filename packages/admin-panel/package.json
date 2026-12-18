@@ -13,7 +13,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint src --ext .ts,.tsx",
+    "lint": "eslint . --ext .js,.jsx,.ts,.tsx",
     "test": "node -e \"console.log('No tests yet for admin-panel; CI gate is explicit.')\"",
     "typecheck": "tsc --noEmit"
   },
