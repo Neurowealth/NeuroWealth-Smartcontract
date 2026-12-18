@@ -3,13 +3,10 @@
 # NeuroWealth Vault — Mainnet Deployment Verification
 # =============================================================================
 #
-# Comprehensive post-deployment verification that implements all checks from
-# MAINNET_CHECKLIST.md including:
+# Read-only post-deployment verification for checks from MAINNET_CHECKLIST.md:
 # - Key separation validation
 # - Configuration verification
 # - Pool address validation
-# - Pause drill execution
-# - Operational readiness checks
 #
 # Usage:
 #   ./scripts/verify-mainnet-deployment.sh [OPTIONS]
@@ -18,7 +15,6 @@
 #   VAULT_CONTRACT_ID             Deployed vault contract address
 #   OWNER_ADDRESS                 Owner address (should match contract)
 #   AGENT_ADDRESS                 Agent address (should match contract)
-#   AGENT_SECRET_KEY              Agent secret key (for test transactions)
 #   USDC_TOKEN_ADDRESS            USDC token contract address
 #   EXPECTED_TVL_CAP              Expected TVL cap
 #   EXPECTED_USER_DEPOSIT_CAP     Expected user deposit cap
@@ -27,12 +23,10 @@
 #   BLEND_POOL_ADDRESS            Expected Blend pool address
 #
 # Optional:
-#   STELLAR_SOURCE                 CLI identity or secret used for contract calls
+#   STELLAR_SOURCE                 Public account or CLI identity for simulations (default: AGENT_ADDRESS)
 #   DEX_POOL_ADDRESS              Expected DEX pool address
-#   MAINNET_NETWORK_PASSPHRASE    Network passphrase (default: mainnet)
-#   MAINNET_RPC_URL               RPC URL (default: mainnet)
-#   RUN_PAUSE_DRILL               Run pause/unpause drill (default: false)
-#   RUN_TEST_DEPOSIT              Run test deposit/withdraw (default: false)
+#   NETWORK                       Configured Stellar network alias (default: mainnet)
+#   SOROBAN_RPC_URL               RPC URL (default: https://soroban.stellar.org)
 #
 # Exit codes:
 #   0  — All checks passed
@@ -55,12 +49,8 @@ fi
 # Configuration
 # ---------------------------------------------------------------------------
 
-SOROBAN_NETWORK_PASSPHRASE="${SOROBAN_NETWORK_PASSPHRASE:-Public Global Stellar Network ; Stellar Development Foundation}"
+NETWORK="${NETWORK:-mainnet}"
 SOROBAN_RPC_URL="${SOROBAN_RPC_URL:-https://soroban.stellar.org}"
-
-RUN_PAUSE_DRILL="${RUN_PAUSE_DRILL:-false}"
-RUN_TEST_DEPOSIT="${RUN_TEST_DEPOSIT:-false}"
-STELLAR_SOURCE="${STELLAR_SOURCE:-${AGENT_SECRET_KEY:-}}"
 
 # Colors
 RED='\033[0;31m'
@@ -80,23 +70,41 @@ CHECKS_FAILED=0
 timestamp() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
 
 log() { echo -e "[$(timestamp)] $*"; }
-success() { echo -e "${GREEN}✓ $*${NC}"; ((CHECKS_PASSED++)); }
-error() { echo -e "${RED}✗ $*${NC}"; ((CHECKS_FAILED++)); }
+success() { echo -e "${GREEN}✓ $*${NC}"; CHECKS_PASSED=$((CHECKS_PASSED + 1)); }
+error() { echo -e "${RED}✗ $*${NC}"; CHECKS_FAILED=$((CHECKS_FAILED + 1)); }
 warning() { echo -e "${YELLOW}⚠ $*${NC}"; }
 info() { echo -e "${BLUE}ℹ $*${NC}"; }
 section() { echo -e "\n${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}\n$*\n${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}\n"; }
 
+extract_address() {
+  local value="$1"
+  if [[ "$value" =~ [A-Z0-9]{56} ]]; then
+    printf '%s\n' "${BASH_REMATCH[0]}"
+  else
+    return 1
+  fi
+}
+
+extract_integer() {
+  local value="$1"
+  if [[ "$value" =~ [0-9]+ ]]; then
+    printf '%s\n' "${BASH_REMATCH[0]}"
+  else
+    return 1
+  fi
+}
+
 contract_call() {
   local method="$1"
-  local args="${2:-}"
-  
+
   stellar contract invoke \
     --id "$VAULT_CONTRACT_ID" \
-    --source "$STELLAR_SOURCE" \
-    --network "$SOROBAN_NETWORK_PASSPHRASE" \
+    --source-account "${STELLAR_SOURCE:-$AGENT_ADDRESS}" \
+    --network "$NETWORK" \
     --rpc-url "$SOROBAN_RPC_URL" \
+    --send=no \
     -- \
-    "$method" $args 2>&1 || echo "CALL_FAILED"
+    "$method" 2>&1 || echo "CALL_FAILED"
 }
 
 # Validate environment variables
@@ -107,7 +115,6 @@ check_environment() {
     "VAULT_CONTRACT_ID"
     "OWNER_ADDRESS"
     "AGENT_ADDRESS"
-    "AGENT_SECRET_KEY"
     "USDC_TOKEN_ADDRESS"
     "EXPECTED_TVL_CAP"
     "EXPECTED_USER_DEPOSIT_CAP"
@@ -150,7 +157,7 @@ check_contract_owner() {
   info "Verifying contract owner..."
   
   local on_chain_owner
-  on_chain_owner=$(contract_call "get_owner" "" 2>/dev/null | tr -d '\n' | grep -oP 'G[A-Z0-9]{55}' || echo "FAILED")
+  on_chain_owner=$(contract_call "get_owner" 2>/dev/null | tr -d '\n' | extract_address || echo "FAILED")
   
   if [[ "$on_chain_owner" == "FAILED" ]]; then
     error "Could not retrieve contract owner from chain"
@@ -175,7 +182,7 @@ check_contract_agent() {
   info "Verifying contract agent..."
   
   local on_chain_agent
-  on_chain_agent=$(contract_call "get_agent" "" 2>/dev/null | tr -d '\n' | grep -oP 'G[A-Z0-9]{55}' || echo "FAILED")
+  on_chain_agent=$(contract_call "get_agent" 2>/dev/null | tr -d '\n' | extract_address || echo "FAILED")
   
   if [[ "$on_chain_agent" == "FAILED" ]]; then
     error "Could not retrieve contract agent from chain"
@@ -200,7 +207,7 @@ check_usdc_address() {
   info "Verifying USDC token address..."
   
   local on_chain_usdc
-  on_chain_usdc=$(contract_call "get_usdc_token" "" 2>/dev/null | tr -d '\n' | grep -oP '[A-Z0-9]{56}' || echo "FAILED")
+  on_chain_usdc=$(contract_call "get_usdc_token" 2>/dev/null | tr -d '\n' | extract_address || echo "FAILED")
   
   if [[ "$on_chain_usdc" == "FAILED" ]]; then
     error "Could not retrieve USDC token from chain"
@@ -225,7 +232,7 @@ check_tvl_cap() {
   info "Checking TVL cap: $EXPECTED_TVL_CAP"
   
   local on_chain_cap
-  on_chain_cap=$(contract_call "get_tvl_cap" "" 2>/dev/null | grep -oP '\d+' | head -1 || echo "0")
+  on_chain_cap=$(contract_call "get_tvl_cap" 2>/dev/null | extract_integer || echo "0")
   
   if [[ "$on_chain_cap" != "$EXPECTED_TVL_CAP" ]]; then
     error "TVL cap mismatch!"
@@ -245,7 +252,7 @@ check_user_cap() {
   info "Checking user deposit cap: $EXPECTED_USER_DEPOSIT_CAP"
   
   local on_chain_cap
-  on_chain_cap=$(contract_call "get_user_deposit_cap" "" 2>/dev/null | grep -oP '\d+' | head -1 || echo "0")
+  on_chain_cap=$(contract_call "get_user_deposit_cap" 2>/dev/null | extract_integer || echo "0")
   
   if [[ "$on_chain_cap" != "$EXPECTED_USER_DEPOSIT_CAP" ]]; then
     error "User cap mismatch!"
@@ -265,8 +272,8 @@ check_deposit_limits() {
   local min_deposit
   local max_deposit
   
-  min_deposit=$(contract_call "get_min_deposit" "" 2>/dev/null | grep -oP '\d+' | head -1 || echo "0")
-  max_deposit=$(contract_call "get_max_deposit" "" 2>/dev/null | grep -oP '\d+' | head -1 || echo "0")
+  min_deposit=$(contract_call "get_min_deposit" 2>/dev/null | extract_integer || echo "0")
+  max_deposit=$(contract_call "get_max_deposit" 2>/dev/null | extract_integer || echo "0")
   
   if [[ "$min_deposit" != "$EXPECTED_MIN_DEPOSIT" ]]; then
     error "Min deposit mismatch (expected: $EXPECTED_MIN_DEPOSIT, got: $min_deposit)"
@@ -289,7 +296,7 @@ check_blend_pool() {
   info "Checking Blend pool address..."
   
   local on_chain_pool
-  on_chain_pool=$(contract_call "get_blend_pool" "" 2>/dev/null | tr -d '\n' | grep -oP 'C[A-Z0-9]{55}' || echo "NONE")
+  on_chain_pool=$(contract_call "get_blend_pool" 2>/dev/null | tr -d '\n' | extract_address || echo "NONE")
   
   if [[ "$on_chain_pool" == "NONE" || -z "$on_chain_pool" ]]; then
     error "Blend pool not configured"
@@ -317,7 +324,7 @@ check_dex_pool() {
   fi
   
   local on_chain_pool
-  on_chain_pool=$(contract_call "get_dex_pool" "" 2>/dev/null | tr -d '\n' | grep -oP 'C[A-Z0-9]{55}' || echo "NONE")
+  on_chain_pool=$(contract_call "get_dex_pool" 2>/dev/null | tr -d '\n' | extract_address || echo "NONE")
   
   if [[ "$on_chain_pool" == "NONE" || -z "$on_chain_pool" ]]; then
     error "DEX pool not configured on-chain"
@@ -332,58 +339,6 @@ check_dex_pool() {
   fi
   
   success "DEX pool address verified: $on_chain_pool"
-  return 0
-}
-
-# Check 10: Pause/Unpause Drill
-run_pause_drill() {
-  if [[ "$RUN_PAUSE_DRILL" != "true" ]]; then
-    info "Pause drill skipped (set RUN_PAUSE_DRILL=true to execute)"
-    return 0
-  fi
-  
-  section "🔟 PAUSE DRILL EXECUTION"
-  
-  warning "Pause drill will pause/unpause vault on mainnet"
-  warning "Only run if vault is ready for this operation"
-  read -p "Continue with pause drill? (y/N): " -r
-  if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-    warning "Pause drill skipped"
-    return 0
-  fi
-  
-  info "Triggering pause..."
-  if ! contract_call "pause" "--owner $OWNER_ADDRESS" > /dev/null 2>&1; then
-    error "Failed to pause vault"
-    return 1
-  fi
-  success "Vault paused"
-  
-  info "Verifying pause state..."
-  sleep 5
-  local is_paused
-  is_paused=$(contract_call "is_paused" "" 2>/dev/null | grep -i "true" || echo "false")
-  if [[ "$is_paused" != "true" ]]; then
-    error "Vault not paused after pause command"
-    return 1
-  fi
-  success "Pause state verified"
-  
-  info "Unpausing vault..."
-  if ! contract_call "unpause" "--owner $OWNER_ADDRESS" > /dev/null 2>&1; then
-    error "Failed to unpause vault"
-    return 1
-  fi
-  success "Vault unpaused"
-  
-  sleep 5
-  is_paused=$(contract_call "is_paused" "" 2>/dev/null | grep -i "true" || echo "false")
-  if [[ "$is_paused" == "true" ]]; then
-    error "Vault still paused after unpause command"
-    return 1
-  fi
-  success "Unpause verified"
-  
   return 0
 }
 
@@ -415,7 +370,7 @@ show_summary() {
 # ---------------------------------------------------------------------------
 
 main() {
-  log_section "NEUROWEALTH MAINNET DEPLOYMENT VERIFICATION"
+  section "NEUROWEALTH MAINNET DEPLOYMENT VERIFICATION"
   
   # Check environment
   if ! check_environment; then
@@ -433,8 +388,6 @@ main() {
   check_deposit_limits || true
   check_blend_pool || true
   check_dex_pool || true
-  run_pause_drill || true
-  
   # Show summary
   show_summary
 }
