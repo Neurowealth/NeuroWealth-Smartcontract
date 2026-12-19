@@ -14,6 +14,7 @@ on:
       - 'scripts/post-upgrade-smoke.sh'
       - 'scripts/e2e-devnet.sh'
       - 'scripts/check-storage-layout.py'
+      - 'scripts/check-wasm-deployable.py'
       - '.stellar-version'
 
   # 3. Post-deploy: trigger automatically after the primary CI workflow finishes on main
@@ -106,7 +107,7 @@ jobs:
 
           WASM_DIR="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release"
           WASM_FILE="$WASM_DIR/neurowealth_vault.wasm"
-          wasm-opt --strip-target-features \
+          wasm-opt -Oz --strip-target-features \
             "$WASM_FILE" \
             -o "$WASM_FILE"
 
@@ -119,6 +120,7 @@ jobs:
       - name: 🧪 Execute post-upgrade smoke validation
         id: smoke-sweep
         run: |
+          set -o pipefail
           mkdir -p scripts/e2e-artifacts
           TARGET_CID="${{ inputs.contract_id }}"
           TARGET_NET="${{ inputs.network || 'testnet' }}"
@@ -181,6 +183,27 @@ jobs:
             echo '```' >> $GITHUB_STEP_SUMMARY
           fi
 
+          if [[ -f scripts/e2e-artifacts/wasm_size_check.txt ]]; then
+            echo "### WASM Deployability Size Check" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            cat scripts/e2e-artifacts/wasm_size_check.txt >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          fi
+
+          if [[ -f scripts/e2e-artifacts/infra_failure.txt ]]; then
+            echo "### Infrastructure Failure" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            cat scripts/e2e-artifacts/infra_failure.txt >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          fi
+
+          if [[ -f scripts/e2e-artifacts/summary.txt ]]; then
+            echo "### E2E Summary" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            cat scripts/e2e-artifacts/summary.txt >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          fi
+
           if [[ -f scripts/e2e-artifacts/contract_id.txt ]]; then
             CID=$(cat scripts/e2e-artifacts/contract_id.txt | tr -d '[:space:]')
             echo "### References" >> $GITHUB_STEP_SUMMARY
@@ -200,12 +223,21 @@ jobs:
 
             let failureSnippet = '';
             const fs = require('fs');
-            const reportPath = 'scripts/e2e-artifacts/post_upgrade_smoke.txt';
-            if (fs.existsSync(reportPath)) {
+            const reportCandidates = [
+              'scripts/e2e-artifacts/post_upgrade_smoke.txt',
+              'scripts/e2e-artifacts/wasm_size_check.txt',
+              'scripts/e2e-artifacts/infra_failure.txt',
+              'scripts/e2e-artifacts/summary.txt',
+            ];
+            for (const reportPath of reportCandidates) {
+              if (!fs.existsSync(reportPath)) continue;
               const content = fs.readFileSync(reportPath, 'utf8');
-              const lines = content.split('\n').filter(l => l.includes('[FAIL]') || l.includes('ERROR'));
+              const lines = content
+                .split('\n')
+                .filter(l => l.includes('[FAIL]') || l.includes('FAIL:') || l.includes('ERROR') || l.includes('WASM Size:') || l.includes('Network Limit:'));
               if (lines.length > 0) {
-                failureSnippet = '\n\n**Failed checks:**\n```\n' + lines.slice(0, 15).join('\n') + '\n```';
+                failureSnippet = `\n\n**Failed checks (\`${reportPath}\`):**\n\`\`\`\n` + lines.slice(0, 15).join('\n') + '\n```';
+                break;
               }
             }
 
