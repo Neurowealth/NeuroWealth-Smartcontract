@@ -5,7 +5,10 @@ const { fromMock } = vi.hoisted(() => ({
 }));
 
 vi.mock('./supabase', () => ({
-  supabase: { from: fromMock },
+  isSupabaseConfigured: () => Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL),
+  // Mirrors the real module: no client unless Supabase is configured.
+  getSupabase: () =>
+    process.env.NEXT_PUBLIC_SUPABASE_URL ? { from: fromMock } : null,
 }));
 
 vi.mock('./stellar', () => ({
