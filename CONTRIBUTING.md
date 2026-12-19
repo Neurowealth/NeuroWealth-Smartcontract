@@ -30,7 +30,7 @@ We use standardized issue templates to ensure that bug reports and feature reque
 
 ### Security Reports
 
-Use only [GitHub Private Vulnerability Reporting](https://github.com/Neurowealth/NeuroWealth-Smartcontract/security/advisories/new) for vulnerability disclosures. Do not include vulnerability details in public issues or pull requests. See [SECURITY.md](SECURITY.md) for reporting instructions and the unavailable-channel fallback.
+Use [GitHub Private Vulnerability Reporting](https://github.com/Neurowealth/NeuroWealth-Smartcontract/security/advisories/new) for vulnerability disclosures when the **Report a vulnerability** form is enabled. Do not include vulnerability details in public issues or pull requests. If the form is missing, follow the unavailable-channel fallback in [SECURITY.md](SECURITY.md#reporting-a-vulnerability) and open the **Private vulnerability reporting is unavailable** issue template with no finding details.
 
 ### Bug Reports
 
