@@ -102,6 +102,7 @@ mod test_performance_fee;
 // `test_user_apy` likewise calls the real, existing `get_user_apy` entry
 // point and is registered below.
 mod test_insurance_fund;
+mod test_missing_storage_keys;
 mod test_pause_queue_breaker_matrix_proptest;
 mod test_user_apy;
 mod test_withdrawal_queue;
