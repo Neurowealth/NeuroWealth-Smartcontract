@@ -179,7 +179,7 @@ jobs:
           - name: "Agent Typecheck, Lint & Tests"
             step: "agent-check"
             working_directory: "agent"
-          - name: "WhatsApp Typecheck, Lint & Tests"
+          - name: "WhatsApp Typecheck, Lint, Test & Build"
             step: "whatsapp-check"
             working_directory: "whatsapp"
           - name: "Bridge Typecheck & Tests"
@@ -298,11 +298,22 @@ jobs:
               npm run build
               ;;
             whatsapp-check)
+              # Depends on @neurowealth/vault-client via a file: reference,
+              # so its dist/ must exist before `npm ci` here can resolve real
+              # type declarations.
               (cd ../packages/vault-client && npm ci && npm run build)
+              # Lockfile integrity: fail with a clear message if package-lock.json
+              # is out of sync with package.json.
+              if ! npm ci --dry-run --ignore-scripts; then
+                echo "::error::whatsapp/package-lock.json is out of sync with package.json. Run 'npm install' in whatsapp/ and commit the updated lockfile." >&2
+                exit 1
+              fi
               npm ci
+              npm run typecheck
               npx tsc --noEmit
               npm run lint
               npm test
+              npm run build
               ;;
             bridge-check)
               # Depends on @neurowealth/vault-client via a file: reference

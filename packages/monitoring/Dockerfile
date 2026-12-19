@@ -28,9 +28,9 @@ RUN npm run build && npm prune --omit=dev
 
 EXPOSE 3000
 
-# Health check (served by src/run.ts on PORT, default 3000)
+# Health check (served by src/run.ts on PORT, default 3001)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-  CMD node -e "require('http').get('http://localhost:' + (process.env.PORT || 3000) + '/health', (r) => {if (r.statusCode !== 200) throw new Error(r.statusCode)})"
+  CMD node -e "require('http').get('http://localhost:' + (process.env.PORT || 3001) + '/health', (r) => {if (r.statusCode !== 200) throw new Error(r.statusCode)})"
 
 # Run monitoring (src/run.ts: polling loop + HTTP server + graceful shutdown)
 CMD ["npm", "start"]
