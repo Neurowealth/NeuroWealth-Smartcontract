@@ -4,13 +4,13 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
-      - POSTGRES_DB=neurowealth
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+      - POSTGRES_DB=${POSTGRES_DB:-neurowealth}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d neurowealth"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-neurowealth}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -22,23 +22,31 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "3001:3001"
+      - "${PORT:-3001}:${PORT:-3001}"
     environment:
-      - PORT=3001
-      - DATABASE_URL=postgres://postgres:postgres@postgres:5432/neurowealth
-      - SOROBAN_RPC_URL=https://soroban-testnet.stellar.org
-      - OPENAI_API_KEYS=sk-key1,sk-key2
-      - RATE_LIMIT_WINDOW_MS=60000
-      - RATE_LIMIT_MAX_REQUESTS=30
-      - USER_RATE_LIMIT_MAX_REQUESTS=20
-      - MAX_DB_POOL_SIZE=10
-      - MIN_DB_POOL_SIZE=2
+      - PORT=${PORT:-3001}
+      - NODE_ENV=${NODE_ENV:-development}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - AGENT_EXECUTION_MODE=${AGENT_EXECUTION_MODE:-dry-run}
+      - DATABASE_URL=${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/neurowealth}
+      - SOROBAN_RPC_URL=${SOROBAN_RPC_URL:-https://soroban-testnet.stellar.org}
+      - SOROBAN_NETWORK_PASSPHRASE=${SOROBAN_NETWORK_PASSPHRASE:-Test SDF Network ; September 2015}
+      - VAULT_CONTRACT_ID=${VAULT_CONTRACT_ID:-}
+      - SOROBAN_PUBLIC_KEY=${SOROBAN_PUBLIC_KEY:-}
+      - SOROBAN_SECRET_KEY=${SOROBAN_SECRET_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_API_KEYS=${OPENAI_API_KEYS:-}
+      - RATE_LIMIT_WINDOW_MS=${RATE_LIMIT_WINDOW_MS:-60000}
+      - RATE_LIMIT_MAX_REQUESTS=${RATE_LIMIT_MAX_REQUESTS:-30}
+      - USER_RATE_LIMIT_MAX_REQUESTS=${USER_RATE_LIMIT_MAX_REQUESTS:-20}
+      - MAX_DB_POOL_SIZE=${MAX_DB_POOL_SIZE:-10}
+      - MIN_DB_POOL_SIZE=${MIN_DB_POOL_SIZE:-2}
     depends_on:
       postgres:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3001/health || exit 1"]
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:$${PORT:-3001}/health || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3

@@ -26,7 +26,9 @@ COPY packages/monitoring/src ./src
 COPY packages/monitoring/tsconfig.json ./
 RUN npm run build && npm prune --omit=dev
 
-# Health check (served by src/run.ts on port 3001 by default)
+EXPOSE 3000
+
+# Health check (served by src/run.ts on PORT, default 3001)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
   CMD node -e "require('http').get('http://localhost:' + (process.env.PORT || 3001) + '/health', (r) => {if (r.statusCode !== 200) throw new Error(r.statusCode)})"
 
