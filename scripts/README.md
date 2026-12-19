@@ -22,6 +22,7 @@ These scripts validate repository invariants and documentation locally or in Git
 | `check-no-committed-node-modules.sh` | Verifies no `node_modules` directories are committed in git. |
 | `check-no-production-defaults.py` | Blocks hardcoded literal fallbacks for security-sensitive env vars (`ENCRYPTION_KEY`, `TWILIO_AUTH_TOKEN`, `VAULT_CONTRACT_ID`, etc.). |
 | `check-pub-fn-auth.sh` | Ensures every state-changing `pub fn` in `contract-spec.json` is listed in `SECURITY.md` (or explicitly opted out). |
+| `check-private-vulnerability-reporting.sh` | Checks private-reporting docs (`--docs-only`) or the live GitHub Private Vulnerability Reporting setting (`--live`). |
 | `check-readme.sh` | Validates code fences, relative links, and core command snippets in `README.md`. |
 | `check-reproducible-build.sh` | Verifies deterministic release WASM output across clean builds. |
 | `check-schema-drift.py` | Checks Supabase migrations (`supabase/migrations/*.sql`) match `db/types.ts`. |
@@ -30,6 +31,12 @@ These scripts validate repository invariants and documentation locally or in Git
 | `check-storage-layout.py` | Compares WASM `DataKey` storage schemas across builds to prevent upgrade layout breaks (`test_check_storage_layout.py` tests it). |
 | `check-test-registration.sh` | Verifies every `tests/test_*.rs` module is wired into `tests/mod.rs`. |
 | `pre-commit-gitleaks.sh` | Pre-commit hook running gitleaks secret scanning on staged changes. |
+
+Admin-only repository setting helper (not read-only):
+
+| Script | Purpose |
+|---|---|
+| `enable-private-vulnerability-reporting.sh` | Enables GitHub Private Vulnerability Reporting on the canonical repository and verifies the setting. Requires a repository admin. |
 
 ---
 
