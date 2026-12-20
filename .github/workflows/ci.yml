@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: ["main", "develop", "feat/**"]
@@ -8,6 +11,11 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "0 3 * * 0"
+
+# Node version is pinned at repo root via .nvmrc / .tool-versions so local
+# development matches CI. Keep this in sync with those files.
+env:
+  NODE_VERSION: "20"
 
 env:
   # Maximum allowed size in bytes for the optimised contract WASM.
@@ -133,7 +141,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: ${{ matrix.lockfile }}
 
@@ -495,7 +503,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: package-lock.json
 
@@ -528,7 +536,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
