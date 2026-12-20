@@ -10,3 +10,88 @@ updates:
     open-pull-requests-limit: 10
     commit-message:
       prefix: deps(actions)
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '08:00'
+      timezone: UTC
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: deps(npm-root)
+    groups:
+      npm-root-minor-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: npm
+    directory: /agent
+    schedule:
+      interval: weekly
+      day: monday
+      time: '08:00'
+      timezone: UTC
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: deps(npm-agent)
+    groups:
+      npm-agent-minor-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: '08:00'
+      timezone: UTC
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: deps(npm-frontend)
+    groups:
+      npm-frontend-minor-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: npm
+    directory: /whatsapp
+    schedule:
+      interval: weekly
+      day: monday
+      time: '08:00'
+      timezone: UTC
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: deps(npm-whatsapp)
+    groups:
+      npm-whatsapp-minor-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: npm
+    directory: /packages
+    schedule:
+      interval: weekly
+      day: monday
+      time: '08:00'
+      timezone: UTC
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: deps(npm-packages)
+    groups:
+      npm-packages-minor-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch

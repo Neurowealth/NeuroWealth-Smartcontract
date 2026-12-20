@@ -26,6 +26,9 @@
     "test:packages": "npm test",
     "test:frontend": "npm --prefix frontend run test",
     "test:agent": "npm --prefix agent run test",
-    "test:whatsapp": "npm run build:vault-client && npm --prefix whatsapp run test"
+    "test:whatsapp": "npm run build:vault-client && npm --prefix whatsapp run test",
+    "audit": "npm audit --audit-level=high",
+    "audit:all": "npm audit --audit-level=moderate",
+    "audit:prod": "npm audit --audit-level=high --omit=dev"
   }
 }

@@ -473,6 +473,53 @@ jobs:
           path: ${{ env.WASM_FILE }}
           retention-days: 14
 
+  npm-audit:
+    name: Dependency Audit (npm audit)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "Root"
+            dir: "."
+            lockfile: "package-lock.json"
+          - name: "Frontend"
+            dir: "frontend"
+            lockfile: "frontend/package-lock.json"
+          - name: "Agent"
+            dir: "agent"
+            lockfile: "agent/package-lock.json"
+          - name: "WhatsApp"
+            dir: "whatsapp"
+            lockfile: "whatsapp/package-lock.json"
+          - name: "Vault Client"
+            dir: "packages/vault-client"
+            lockfile: "packages/vault-client/package-lock.json"
+          - name: "Vault UI"
+            dir: "packages/vault-ui"
+            lockfile: "packages/vault-ui/package-lock.json"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ${{ matrix.lockfile }}
+
+      - name: Audit ${{ matrix.name }} dependencies
+        working-directory: ${{ matrix.dir }}
+        run: |
+          set -euo pipefail
+          # Fail on high/critical advisories; allowlist policy lives in
+          # .github/npm-audit-allowlist.json (documented exceptions only).
+          npm audit --audit-level=high --json > audit.json || true
+          python3 ../../scripts/check-npm-audit.py audit.json .github/npm-audit-allowlist.json
+
   package-checks:
     name: Package checks (${{ matrix.package }})
     runs-on: ubuntu-latest
@@ -614,6 +661,75 @@ jobs:
               'Triage: inspect the run log for the advisory ID, then either upgrade',
               'the affected dependency or record a justified exception in',
               '`deny.toml`. Close this issue once a scheduled run passes again.',
+            ].join('\n');
+
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const existing = issues.find((issue) => issue.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Still failing as of the latest scheduled run: ${runUrl}`,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+              });
+            }
+
+  dependency-review:
+    name: Dependency Review
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@3b139cfc5fae8b618d3eae3675e383bb1769c019 # v4.5.0
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+          # Monorepo workspaces: review every lockfile in the repo.
+          allow-licenses: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, CC0-1.0
+
+  npm-audit-scheduled-issue:
+    name: Track scheduled npm audit failures
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    needs: [npm-audit]
+    if: failure() && github.event_name == 'schedule'
+    steps:
+      - name: Open or update npm audit tracking issue
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        with:
+          script: |
+            const title = 'Scheduled npm audit is failing (JS dependency advisory drift)';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = [
+              'The weekly scheduled `npm audit` run failed, meaning a new advisory',
+              'now applies to a JS workspace lockfile.',
+              '',
+              `- Failing run: ${runUrl}`,
+              '- Policy: `.github/npm-audit-allowlist.json`',
+              '',
+              'Triage: upgrade the affected dependency or record a justified',
+              'exception in the allowlist. Close this issue once a scheduled run',
+              'passes again.',
             ].join('\n');
 
             const { data: issues } = await github.rest.issues.listForRepo({
