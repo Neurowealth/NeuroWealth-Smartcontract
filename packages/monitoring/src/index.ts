@@ -8,6 +8,7 @@ export { VaultMonitor } from "./monitor";
 export { MetricsCollector } from "./metrics-collector";
 export { AlertEngine } from "./alert-engine";
 export { AlertDispatcher } from "./alert-dispatcher";
+export { createHealthServer } from "./health-server";
 export {
   DEFAULT_ALERT_THRESHOLDS,
   loadAlertThresholds,
@@ -15,6 +16,7 @@ export {
   logMonitoringConfig,
 } from "./config";
 
+export type { HealthStatusSource, MonitorStatus } from "./health-server";
 export type {
   MonitoringConfig,
   AlertWebhook,

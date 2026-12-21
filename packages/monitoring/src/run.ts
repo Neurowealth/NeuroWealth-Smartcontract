@@ -12,6 +12,10 @@ import pino from "pino";
 import { VaultMonitor } from "./monitor";
 import { loadMonitoringConfig, logMonitoringConfig } from "./config";
 import { MonitoringConfig } from "./types";
+import pino from "pino";
+import { VaultMonitor } from "./monitor";
+import { loadMonitoringConfig, logMonitoringConfig } from "./config";
+import { createHealthServer } from "./health-server";
 
 export const DEFAULT_PORT = 3000;
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10000;
@@ -151,6 +155,8 @@ export async function startMonitorRuntime(
   const exit = deps.exit;
 
   const config = loadMonitoringConfig(env);
+async function main(): Promise<void> {
+  const config = loadMonitoringConfig();
   logMonitoringConfig(config, logger);
 
   if (!config.contractId.trim()) {
@@ -203,6 +209,16 @@ export async function startMonitorRuntime(
   const onSigint = (): void => {
     void shutdown("SIGINT");
   };
+  const monitor = new VaultMonitor(config);
+  const server = createHealthServer(monitor);
+
+  await monitor.start();
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(PORT, () => resolve());
+  });
+  logger.info({ port: PORT }, "Monitor HTTP server listening");
 
   const detachSignals = (): void => {
     if (registerSignals) {

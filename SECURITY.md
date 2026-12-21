@@ -6,7 +6,8 @@
 Public disclosure puts users and funds at risk and may disqualify a report from any
 bug bounty programme.
 
-The **only supported reporting channel** is GitHub Private Vulnerability Reporting:
+The preferred reporting channel is GitHub Private Vulnerability Reporting, and it
+works only after a repository admin enables that setting:
 
 1. Open the repository's **Security** tab.
 2. Choose **Report a vulnerability**, or go directly to
@@ -14,19 +15,48 @@ The **only supported reporting channel** is GitHub Private Vulnerability Reporti
 3. Include the affected contract/function, impact, reproduction steps or a proof of
    concept, and your preferred contact details.
 
-The legacy `security@neurowealth.io` address is **not monitored and must not be used**. Do not use public issues, pull requests, or any other channel to disclose vulnerability details.
+Confirm the form is actually available before you rely on it. The Security tab must
+show **Report a vulnerability**, and this API call must return `"enabled": true`:
 
-If the "Report a vulnerability" button is missing or the form is unreachable, Private
-Vulnerability Reporting is not enabled on the repository. Please open an issue that says
-only "Private vulnerability reporting is unavailable" and contains **no vulnerability
-details**, and ask a maintainer to open a draft security advisory and invite you to it.
+```bash
+gh api repos/Neurowealth/NeuroWealth-Smartcontract/private-vulnerability-reporting
+```
+
+The legacy `security@neurowealth.io` address is **not monitored and must not be used**.
+Do not use public issues, pull requests, discussions, or any other public channel to
+disclose vulnerability details.
+
+### If private reporting is unavailable
+
+If the **Report a vulnerability** button is missing, the advisory form is unreachable,
+or the API returns `"enabled": false`, Private Vulnerability Reporting is off:
+
+1. Do **not** paste vulnerability details, proofs of concept, screenshots of exploits,
+   or contract traces into a public issue, pull request, discussion, or comment.
+2. Open the **Private vulnerability reporting is unavailable** issue template, or open
+   an issue whose title is exactly `Private vulnerability reporting is unavailable`
+   and whose body contains **no vulnerability details**.
+3. Ask a maintainer to enable Private Vulnerability Reporting, or to open a draft
+   security advisory and invite you to it. Submit the full report only after that
+   private channel exists.
+
+This fallback is required because the reporting form is a repository setting. A pull
+request cannot turn it on.
 
 ### Maintainer checklist
 
-Private Vulnerability Reporting is a repository setting that cannot be enabled from a pull
-request. A repository admin must turn it on under
-**Settings → Code security → Private vulnerability reporting → Enable**, and confirm the
-"Report a vulnerability" button is visible to non-members on the Security tab.
+Private Vulnerability Reporting cannot be enabled from a pull request. A repository
+admin must:
+
+1. Enable it under **Settings → Code security → Private vulnerability reporting → Enable**,
+   or run `./scripts/enable-private-vulnerability-reporting.sh`.
+2. Confirm `gh api repos/Neurowealth/NeuroWealth-Smartcontract/private-vulnerability-reporting`
+   returns `"enabled": true`.
+3. Confirm the **Report a vulnerability** button is visible to non-members on the
+   Security tab.
+4. Keep the scheduled **Private vulnerability reporting** workflow green. That workflow
+   runs `scripts/check-private-vulnerability-reporting.sh` against the live repository
+   setting and fails while the setting is disabled.
 
 ---
 

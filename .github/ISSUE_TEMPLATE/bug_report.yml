@@ -3,6 +3,10 @@ description: Report a defect in the smart contract or related systems
 title: "Bug: "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security vulnerabilities do not belong in this public form.** Use the private reporting path in [SECURITY.md](https://github.com/Neurowealth/NeuroWealth-Smartcontract/blob/main/SECURITY.md#reporting-a-vulnerability). If that form is unavailable, file **Private vulnerability reporting is unavailable** with no finding details.
   - type: textarea
     id: description
     attributes:
