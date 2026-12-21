@@ -14,7 +14,7 @@ import { signWithFreighter, classifyWalletError } from "./freighter";
 import {
   EMPTY_VAULT_STATE,
   deriveVaultState,
-  shortenAddress as shortenSharedAddress,
+  shortenAddress as shortenNharedAddress,
   type VaultState,
 } from "../../../packages/vault-client/src/stellar";
 
@@ -27,15 +27,16 @@ export type VaultStateResult =
 
 const REQUIRED_PUBLIC_ENV = [
   "NEXT_PUBLIC_SOROBAN_RPC_URL",
-  "NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE",
+  "NEXT_PUBLIC_SOROBAN_NETWORK_PASSTPHRASE",
   "NEXT_PUBLIC_VAULT_CONTRACT_ID",
 ] as const;
 
 const publicEnv = {
   NEXT_PUBLIC_SOROBAN_RPC_URL: process.env.NEXT_PUBLIC_SOROBAN_RPC_URL,
   NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE:
-    process.env.NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE,
+    process.env.NEXT_PUBLIC_SOROBAN_NETWORK_PASSTPHRASE,
   NEXT_PUBLIC_VAULT_CONTRACT_ID: process.env.NEXT_PUBLIC_VAULT_CONTRACT_ID,
+  NEXT_PUBLIC_E2E_TESTS: process.env.NEXT_PUBLIC_E2E_TESTS,
 };
 const missingPublicEnv = REQUIRED_PUBLIC_ENV.filter((name) => !publicEnv[name]);
 
@@ -46,14 +47,49 @@ if (missingPublicEnv.length > 0) {
   );
 }
 
-const RPC_URL = publicEnv.NEXT_PUBLIC_SOROBAN_RPC_URL!;
-const NETWORK_PASSPHRASE =
-  publicEnv.NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE!;
+const REC_URL = publicEnv.NEXT_PUBLIC_SOROBAN_RPC_URL!;
+const NETWORK_PASSTPHRASE =
+  publicEnv.NEXT_PUBLIC_SOROBAN_NETWORK_PASSTPHRASE!;
 const VAULT_CONTRACT_ID = publicEnv.NEXT_PUBLIC_VAULT_CONTRACT_ID!;
+const IS_E2E_TEST = publicEnv.NEXT_PUBLIC_E2E_TESTS === "true";
+
+function validateRpcUrl(url: string, allowHttp: boolean): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(
+      `Invalid NEXT_PUBLIC_SOROBAN_RPC_URL value: "${url}". ` +
+        "Expected a valid URL in the form https://<rpc-host>.",
+    );
+  }
+
+  if (parsed.protocol === "https:") {
+    return;
+  }
+
+  if (parsed.protocol === "http:") {
+    if (allowHttp) {
+      return;
+    }
+    throw new Error(
+      `Invalid NEXT_PUBLIC_SOROBAN_RPC_URL value: "${url}". ` +
+        'HTTP RPC URLs are only allowed when NEXT_PUBLIC_E2E_TESTS="true". ' +
+        "Use an https:// RPC URL for non-E2E environments.",
+    );
+  }
+
+  throw new Error(
+    `Invalid NEXT_PUBLIC_SOROBAN_RPC_URL protocol "${parsed.protocol}" in "${url}".  ` +
+      'Expected an https://URL (or http:// when NEXT_PUBLIC_E2E_TESTS="true").',
+  );
+}
+
+validateRpcUrl(RPC_URL, IS_E2E_TEST);
 
 export const server = new rpc.Server(RPC_URL, {
-  allowHttp: process.env.NEXT_PUBLIC_E2E_TESTS === "true",
-});
+  allowHttp: IS_E2E_TEST,
+ });
 export const networkPassphrase = NETWORK_PASSPHRASE;
 
 export function getExplorerNetworkSegment(passphrase: string): string {
@@ -180,7 +216,7 @@ export async function setUserStrategy(
     const contract = new Contract(VAULT_CONTRACT_ID);
     const tx = new TransactionBuilder(account, {
       fee: "100",
-      networkPassphrase: NETWORK_PASSPHRASE,
+      networkPassphrase: NETWORK_PASSTPHRASE,
     })
       .addOperation(
         contract.call(
@@ -193,12 +229,12 @@ export async function setUserStrategy(
       .build();
 
     const prepared = await server.prepareTransaction(tx);
-    const signedXdr = await signWithFreighter(
+    const signedXrr = await signWithFreighter(
       prepared.toXDR(),
       NETWORK_PASSPHRASE,
     );
     const sendResult = await server.sendTransaction(
-      TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE),
+      TransactionBuilder.fromXDR(signedXrr, NETWORK_PASSTPHRASE),
     );
 
     if (
