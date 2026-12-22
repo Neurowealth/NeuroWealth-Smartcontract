@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { logger } from './logger';
+import { publicConfig } from './config';
 
 interface PortfolioEvent {
   type: 'deposit' | 'withdrawal' | 'rebalance' | 'yield';
@@ -52,7 +53,7 @@ function eventDedupeKey(event: PortfolioEvent): string {
 
 export function useRealtimePortfolio(options: UseRealtimePortfolioOptions = {}) {
   const {
-    wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:3001',
+    wsUrl = publicConfig.wsUrl,
     pollIntervalMs = DEFAULT_POLL_INTERVAL,
     contractId,
     accountAddress,

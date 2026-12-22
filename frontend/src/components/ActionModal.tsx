@@ -19,6 +19,7 @@ import {
 } from "@/lib/freighter";
 import { getExplorerNetworkSegment } from "@/lib/stellar";
 import { getBrowserTestHarness } from "@/lib/browserTestHarness";
+import { getRequiredPublicConfig } from "@/lib/config";
 import { reportErrorToObservability } from "@/lib/observability";
 import { logger } from "@/lib/logger";
 import { useTranslations } from "next-intl";
@@ -31,15 +32,11 @@ import {
   BASE_FEE,
 } from "@stellar/stellar-sdk";
 
-const RPC_URL =
-  process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ||
-  "https://soroban-testnet.stellar.org";
-const NETWORK_PASSPHRASE =
-  process.env.NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE ||
-  "Test SDF Network ; September 2015";
-const VAULT_CONTRACT_ID =
-  process.env.NEXT_PUBLIC_VAULT_CONTRACT_ID ||
-  "CDLZFC3SYJYD7M6LJEFAPCHRLHAFKP6WYTHRF3EGO5CYD3EP4GZGM37T";
+const {
+  sorobanRpcUrl: RPC_URL,
+  networkPassphrase: NETWORK_PASSPHRASE,
+  vaultContractId: VAULT_CONTRACT_ID,
+} = getRequiredPublicConfig();
 
 type TxErrorKind =
   | Exclude<WalletErrorKind, "user_rejected">

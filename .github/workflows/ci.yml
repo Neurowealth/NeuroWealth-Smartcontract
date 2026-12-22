@@ -16,6 +16,22 @@ env:
   WASM_SIZE_LIMIT_BYTES: 1500000
 
 jobs:
+  scripts-python-tests:
+    name: Scripts Python Unit Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Set up Python
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38
+        with:
+          python-version: "3.11"
+      - name: Install pytest
+        run: python -m pip install --disable-pip-version-check pytest
+      - name: Run scripts unit tests
+        run: python -m pytest scripts/ -q
   actionlint:
     name: Workflow Lint (actionlint)
     runs-on: ubuntu-latest
@@ -170,8 +186,11 @@ jobs:
           - name: "Vault UI Accessibility & Notifications"
             step: "vault-ui-test"
             working_directory: "packages/vault-ui"
-          - name: "Frontend Typecheck, Lint, Test & Build"
-            step: "frontend-check"
+          - name: "Vault UI Typecheck"
+            step: "vault-ui-typecheck"
+            working_directory: "packages/vault-ui"
+          - name: "Frontend Lint"
+            step: "frontend-lint"
             working_directory: "frontend"
           - name: "Agent Typecheck, Lint & Tests"
             step: "agent-check"
@@ -276,7 +295,11 @@ jobs:
               npm run build --prefix ../.. --workspace=@neurowealth/vault-client
               npm test --prefix ../.. --workspace=@neurowealth/vault-ui
               ;;
-            frontend-check|frontend-lint)
+            vault-ui-typecheck)
+              npm ci --prefix ../..
+              npm run typecheck --prefix ../.. --workspace=@neurowealth/vault-ui
+              ;;
+            frontend-lint)
               npm ci
               npm run typecheck
               npm run lint
@@ -501,6 +524,10 @@ jobs:
 
       - name: Typecheck ${{ matrix.package }}
         run: npm run typecheck --workspace=${{ matrix.workspace }}
+
+      - name: Lint admin-panel
+        if: matrix.package == 'admin-panel'
+        run: npm run lint --workspace=${{ matrix.workspace }}
 
       - name: Test ${{ matrix.package }}
         run: npm test --workspace=${{ matrix.workspace }}

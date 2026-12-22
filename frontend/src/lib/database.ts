@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import { publicConfig } from "./config";
 import { server } from "./stellar";
 import { rpc, scValToNative } from "@stellar/stellar-sdk";
 import { getBrowserTestHarness } from "./browserTestHarness";
@@ -215,7 +216,7 @@ export async function getRecentTransactions(
 }
 
 function supabaseUrl(): boolean {
-  return !!process.env.NEXT_PUBLIC_SUPABASE_URL;
+  return !!publicConfig.supabaseUrl;
 }
 
 /**
@@ -226,7 +227,7 @@ async function getRecentTransactionsFromRpc(
   userAddress: string,
 ): Promise<TransactionRecord[]> {
   try {
-    const contractId = process.env.NEXT_PUBLIC_VAULT_CONTRACT_ID;
+    const contractId = publicConfig.vaultContractId;
     if (!contractId) return [];
 
     const latestLedger = await server.getLatestLedger();
