@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
+import { publicConfig } from './config';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+const supabaseUrl = publicConfig.supabaseUrl;
+const supabaseAnonKey = publicConfig.supabaseAnonKey;
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);

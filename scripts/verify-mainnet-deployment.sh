@@ -36,6 +36,45 @@
 
 set -euo pipefail
 
+# Preflight required commands and GNU-compatible text utilities before checks.
+preflight_dependencies() {
+  local missing=0 failed=0 tool output version_line
+  for tool in stellar sed grep date tr; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      printf 'ERROR: required command not found: %s\n' "$tool" >&2
+      missing=1
+    fi
+  done
+  if [[ "$missing" -ne 0 ]]; then
+    printf '\nInstall Stellar CLI: cargo install --locked stellar-cli\n' >&2
+    printf 'Ubuntu/Debian GNU tools: sudo apt-get install -y coreutils sed grep\n' >&2
+    printf 'macOS GNU tools: brew install coreutils gnu-sed grep\n' >&2
+    return 1
+  fi
+  for tool in sed grep date tr; do
+    output="$("$tool" --version 2>&1)" || { printf 'ERROR: cannot read %s version\n' "$tool" >&2; failed=1; continue; }
+    version_line="$(printf '%s\n' "$output" | sed -n '1p')"
+    if [[ "$tool" == sed || "$tool" == grep ]]; then
+      if [[ "$output" != *GNU* ]]; then
+        printf 'ERROR: GNU %s is required; detected: %s\n' "$tool" "$version_line" >&2
+        failed=1
+      fi
+    elif [[ "$output" != *'GNU coreutils'* ]]; then
+      printf 'ERROR: GNU coreutils %s is required; detected: %s\n' "$tool" "$version_line" >&2
+      failed=1
+    fi
+  done
+  output="$(stellar --version 2>&1)" || { printf 'ERROR: stellar --version failed\n' >&2; failed=1; }
+  version_line="$(printf '%s\n' "$output" | sed -n '1p')"
+  if [[ "$failed" -ne 0 ]]; then
+    printf 'Install/update Stellar CLI: cargo install --locked stellar-cli\n' >&2
+    printf 'Ensure GNU sed, GNU grep and GNU coreutils are first on PATH.\n' >&2
+    return 1
+  fi
+  printf '✓ Stellar CLI: %s\n' "$version_line"
+}
+
+
 show_help() {
   sed -n '2,/^# ===/p' "$0" | sed 's/^# *//' | sed '/^===/d'
 }
@@ -43,6 +82,10 @@ show_help() {
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   show_help
   exit 0
+fi
+
+if ! preflight_dependencies; then
+  exit 2
 fi
 
 # ---------------------------------------------------------------------------

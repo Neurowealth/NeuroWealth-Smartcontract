@@ -1,3 +1,5 @@
+import { publicConfig } from './config';
+
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'silent';
 
 const LEVEL_WEIGHT: Record<LogLevel, number> = {
@@ -9,11 +11,11 @@ const LEVEL_WEIGHT: Record<LogLevel, number> = {
 };
 
 function resolveConfiguredLevel(): LogLevel {
-  const configured = process.env.NEXT_PUBLIC_LOG_LEVEL?.trim().toLowerCase();
-  if (configured && configured in LEVEL_WEIGHT) {
-    return configured as LogLevel;
+  const configured = publicConfig.logLevel;
+  if (configured) {
+    return configured;
   }
-  if (process.env.NEXT_PUBLIC_DEBUG_LOGS === 'true') {
+  if (publicConfig.debugLogs) {
     return 'debug';
   }
   return process.env.NODE_ENV === 'production' ? 'warn' : 'debug';
