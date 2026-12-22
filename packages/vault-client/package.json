@@ -14,7 +14,7 @@
     "url": "https://github.com/Neurowealth/NeuroWealth-Smartcontract/issues"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=20.0.0"
   },
   "files": [
     "dist/",

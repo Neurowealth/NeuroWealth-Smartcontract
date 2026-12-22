@@ -219,7 +219,7 @@ interface UserInfo {
 interface TxResult<T> {
   result?: T;            // Decoded return value
   hash?: string;         // Transaction hash
-  simulation?: SorobanRpc.Api.SimulateTransactionResponse;
+  simulation?: StellarSdk.rpc.Api.SimulateTransactionResponse;
 }
 ```
 
@@ -275,7 +275,7 @@ function handleDepositEvent(raw: unknown): DepositEvent {
 import { VaultEventListener } from '@neurowealth/vault-client';
 import * as StellarSdk from '@stellar/stellar-sdk';
 
-const server = new StellarSdk.SorobanRpc.Server('https://soroban-testnet.stellar.org');
+const server = new StellarSdk.rpc.Server('https://soroban-testnet.stellar.org');
 
 const listener = new VaultEventListener({
   contractId: 'C...YOUR_CONTRACT_ADDRESS',

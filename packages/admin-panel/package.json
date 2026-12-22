@@ -9,23 +9,27 @@
     "directory": "packages/admin-panel"
   },
   "description": "Admin dashboard for NeuroWealth Vault - owner operations and contract management",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "lint": "eslint src --ext .ts,.tsx",
+    "test": "node --test test/dependencies.test.mjs",
     "lint": "eslint . --ext .js,.jsx,.ts,.tsx",
     "test": "node -e \"console.log('No tests yet for admin-panel; CI gate is explicit.')\"",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@neurowealth/vault-client": "file:../vault-client",
-    "@stellar/stellar-sdk": "^12.3.0",
+    "@stellar/stellar-sdk": "^16.1.0",
     "next": "^15.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "zustand": "^4.4.0",
     "lucide-react": "^1.57.0",
-    "clsx": "^2.0.0",
     "date-fns": "^2.30.0"
   },
   "devDependencies": {

@@ -59,7 +59,7 @@ Security: OpenZeppelin-equivalent patterns (Pausable, Access Control) and strict
 
 ### Backend / AI Agent
 
-Runtime: Node.js
+Runtime: Node.js (>=20.0.0)
 Stellar SDK: @stellar/stellar-sdk
 AI: OpenAI intent parsing in `agent/`. The WhatsApp bot uses a keyword/regex parser. Claude is not integrated
 Database: PostgreSQL / Supabase for user position tracking

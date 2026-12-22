@@ -9,17 +9,22 @@
     "directory": "packages/bridge"
   },
   "description": "Cross-chain bridging via Axelar (Stellar ↔ Ethereum)",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "dev": "ts-node src/index.ts",
+    "lint": "eslint src",
+    "lint:fix": "eslint src --fix",
     "test": "jest --runInBand",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@neurowealth/vault-client": "file:../vault-client",
-    "@stellar/stellar-sdk": "^12.3.0",
+    "@stellar/stellar-sdk": "^16.1.0",
     "ethers": "^6.8.0",
     "axios": "^1.6.0",
     "pg": "^8.11.0",
@@ -29,13 +34,16 @@
     "uuid": "^9.0.0"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/jest": "^29.0.0",
     "@types/node": "^20.0.0",
     "@types/pg": "^8.11.0",
     "@types/uuid": "^9.0.0",
-    "typescript": "^5.0.0",
-    "ts-node": "^10.9.0",
+    "eslint": "^9.39.5",
     "jest": "^29.0.0",
-    "@types/jest": "^29.0.0",
-    "ts-jest": "^29.0.0"
+    "ts-jest": "^29.0.0",
+    "ts-node": "^10.9.0",
+    "typescript": "^5.0.0",
+    "typescript-eslint": "^8.76.0"
   }
 }

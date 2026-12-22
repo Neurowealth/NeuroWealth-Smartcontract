@@ -9,6 +9,9 @@
     "directory": "packages/monitoring"
   },
   "description": "On-chain monitoring and alerting system for NeuroWealth Vault",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
@@ -23,7 +26,7 @@
   },
   "dependencies": {
     "@neurowealth/vault-client": "file:../vault-client",
-    "@stellar/stellar-sdk": "^12.3.0",
+    "@stellar/stellar-sdk": "^16.1.0",
     "axios": "^1.6.0",
     "dotenv": "^16.3.0",
     "pino": "^8.16.0",
