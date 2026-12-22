@@ -10,6 +10,7 @@ This project and everyone participating in it is governed by our [Code of Conduc
 - [Good First Issues](#good-first-issues)
 - [Reporting Issues](#reporting-issues)
 - [Development Setup](#development-setup)
+  - [Requirements / Support Matrix](#requirements--support-matrix)
   - [Prerequisites](#prerequisites)
   - [Building the Contract](#building-the-contract)
   - [Running Tests](#running-tests)
@@ -75,6 +76,22 @@ We use the following labels to categorize issues:
 
 ## Development Setup
 
+### Requirements / Support Matrix
+
+Use the versions below to keep local tooling aligned with CI. The Stellar CLI version is pinned in [`.stellar-version`](.stellar-version) and must match exactly.
+
+| Tool | Supported / Required version | Where it is pinned or enforced |
+|---|---|---|
+| Rust | Stable toolchain (latest stable) | `rustup`; CI uses the stable toolchain |
+| Rust WASM target | `wasm32-unknown-unknown` | Installed via `rustup target add wasm32-unknown-unknown` |
+| Stellar CLI | Exact version in [`.stellar-version`](.stellar-version) | [`.stellar-version`](.stellar-version); CI installs the pinned version |
+| Node.js | Active LTS | Recommended for npm workspaces, agent, frontend, and WhatsApp development |
+| npm | Version bundled with the supported Node.js LTS | Used via `npm ci` in CI and local setup |
+| cargo-deny | Latest locked release | Installed with `cargo install --locked cargo-deny`; enforced by the dependency audit job |
+| cargo-fuzz + Rust nightly | Latest nightly + `cargo-fuzz` | Required only for fuzz tests; see [Running Fuzz Tests](#running-fuzz-tests) |
+
+If a local build or CI check fails, verify these versions first — especially the Stellar CLI pin in [`.stellar-version`](.stellar-version).
+
 ### Prerequisites
 
 To contribute to the smart contracts, you'll need the following installed:
@@ -87,7 +104,7 @@ To contribute to the smart contracts, you'll need the following installed:
   cargo install --locked stellar-cli --version "$STELLAR_VERSION" --features opt
   ```
   Using a different version than the pin is the most common cause of CI failures locally.
-- **Node.js & npm**: For package workspace, agent, frontend, and WhatsApp development (LTS version recommended).
+- **Node.js & npm**: For package workspace, agent, frontend, and WhatsApp development (use the active LTS version; see the [Requirements / Support Matrix](#requirements--support-matrix)).
 
 ### Pre-Commit Secret Scanning Hook
 
@@ -307,6 +324,8 @@ cargo +nightly fuzz run deposit_withdraw_sequence \
 ## CI Requirements
 
 Our CI pipeline (defined in `.github/workflows/ci.yml`) runs on every push and pull request. For a PR to be merged, it must pass:
+
+CI uses the tool versions listed in the [Requirements / Support Matrix](#requirements--support-matrix), including the Stellar CLI version pinned in [`.stellar-version`](.stellar-version).
 
 1. **Format Check**: `cargo fmt --all -- --check`
 2. **Clippy Lint**: `cargo clippy --all-targets --all-features -- -D warnings`
