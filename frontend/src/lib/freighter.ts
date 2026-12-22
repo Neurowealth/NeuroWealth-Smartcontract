@@ -5,6 +5,7 @@ import {
   getNetworkDetails
 } from '@stellar/freighter-api';
 import { getBrowserTestHarness } from './browserTestHarness';
+import { publicConfig } from './config';
 import { logger } from './logger';
 
 export interface FreighterWalletState {
@@ -143,7 +144,7 @@ export async function assertFreighterNetwork(requiredPassphrase: string): Promis
  */
 export async function signWithFreighter(xdr: string, networkPassphrase?: string): Promise<string> {
   try {
-    const requiredPassphrase = networkPassphrase || process.env.NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE;
+    const requiredPassphrase = networkPassphrase || publicConfig.networkPassphrase;
 
     if (!requiredPassphrase) {
       throw new Error('Network passphrase is not configured in the environment.');

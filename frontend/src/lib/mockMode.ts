@@ -1,3 +1,5 @@
+import { publicConfig } from './config';
+
 /**
  * Mock mode is the only way the frontend serves non-chain data (the in-browser
  * test harness). It is off unless explicitly enabled at build time:
@@ -8,5 +10,5 @@
  * Every other configuration reads real Soroban RPC / Supabase data.
  */
 export function isMockModeEnabled(): boolean {
-  return process.env.NEXT_PUBLIC_USE_MOCKS === 'true' || process.env.NEXT_PUBLIC_E2E_TESTS === 'true';
+  return publicConfig.useMocks || publicConfig.e2eTests;
 }

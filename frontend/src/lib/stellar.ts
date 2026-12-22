@@ -9,6 +9,7 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { getBrowserTestHarness } from "./browserTestHarness";
+import { getRequiredPublicConfig, publicConfig } from "./config";
 import { logger } from "./logger";
 import { signWithFreighter, classifyWalletError } from "./freighter";
 import {
@@ -25,34 +26,10 @@ export type VaultStateResult =
   | { ok: true; state: VaultState }
   | { ok: false; error: string };
 
-const REQUIRED_PUBLIC_ENV = [
-  "NEXT_PUBLIC_SOROBAN_RPC_URL",
-  "NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE",
-  "NEXT_PUBLIC_VAULT_CONTRACT_ID",
-] as const;
-
-const publicEnv = {
-  NEXT_PUBLIC_SOROBAN_RPC_URL: process.env.NEXT_PUBLIC_SOROBAN_RPC_URL,
-  NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE:
-    process.env.NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE,
-  NEXT_PUBLIC_VAULT_CONTRACT_ID: process.env.NEXT_PUBLIC_VAULT_CONTRACT_ID,
-};
-const missingPublicEnv = REQUIRED_PUBLIC_ENV.filter((name) => !publicEnv[name]);
-
-if (missingPublicEnv.length > 0) {
-  throw new Error(
-    `Missing required frontend configuration: ${missingPublicEnv.join(", ")}. ` +
-      "Set these variables in frontend/.env.local or in the deployment environment.",
-  );
-}
-
-const RPC_URL = publicEnv.NEXT_PUBLIC_SOROBAN_RPC_URL!;
-const NETWORK_PASSPHRASE =
-  publicEnv.NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE!;
-const VAULT_CONTRACT_ID = publicEnv.NEXT_PUBLIC_VAULT_CONTRACT_ID!;
+const { sorobanRpcUrl: RPC_URL, networkPassphrase: NETWORK_PASSPHRASE, vaultContractId: VAULT_CONTRACT_ID } = getRequiredPublicConfig();
 
 export const server = new rpc.Server(RPC_URL, {
-  allowHttp: process.env.NEXT_PUBLIC_E2E_TESTS === "true",
+  allowHttp: publicConfig.e2eTests,
 });
 export const networkPassphrase = NETWORK_PASSPHRASE;
 
