@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useId } from 'react';
-import { VaultClient, VaultError, VaultErrorCode, UserStrategy } from '@neurowealth/vault-client';
+import { VaultClient, VaultError, VaultErrorCode } from '@neurowealth/vault-client';
 
 const DECIMAL_PLACES = 7n;
 const DECIMAL_PLACES_NUM = 7;
@@ -20,6 +20,7 @@ const STRATEGIES: { value: UserStrategy; label: string; description: string }[] 
 
 type Mode = 'deposit' | 'withdraw';
 type Status = 'idle' | 'loading' | 'success' | 'error';
+type UserStrategy = 'conservative' | 'balanced' | 'growth';
 
 export default function DepositWithdrawModal() {
   const [client] = useState(() => new VaultClient({ contractId: '' }));
@@ -47,11 +48,11 @@ export default function DepositWithdrawModal() {
   const refreshState = useCallback(async () => {
     try {
       const [bal, ta, paused, deploy, strat] = await Promise.all([
-        client.get_balance(publicKey).catch(() => 0n),
+        client.get_balance(publicKey, publicKey).catch(() => 0n),
         client.get_total_assets(publicKey),
         client.is_paused(publicKey),
         client.get_deployed_assets(publicKey),
-        client.get_user_strategy(publicKey),
+        client.get_user_strategy(publicKey, publicKey),
       ]);
       setBalance(bal);
       setTotalAssets(ta);
@@ -80,13 +81,13 @@ export default function DepositWithdrawModal() {
 
     if (mode === 'deposit') {
       client
-        .preview_deposit_to_shares(assetsRaw, publicKey)
-        .then(shares => setPreviewShares(shares))
+        .preview_deposit_to_shares(client as never, assetsRaw)
+        .then(result => setPreviewShares(result.result ?? null))
         .catch(() => setPreviewShares(null));
     } else {
       client
-        .preview_withdraw(assetsRaw, publicKey)
-        .then(burn => setPreviewBurn(burn))
+        .preview_withdraw(client as never, assetsRaw)
+        .then(result => setPreviewBurn(result.result ?? null))
         .catch(() => setPreviewBurn(null));
     }
   }, [amount, mode, client, publicKey]);
@@ -130,15 +131,20 @@ export default function DepositWithdrawModal() {
 
   const simulateGas = useCallback(async () => {
     try {
-      const sim = await client.simulate(mode === 'deposit' ? 'deposit' : 'withdraw', [
-        publicKey,
-        BigInt(Math.floor(parseFloat(amount || '0') * 1e7)),
-      ], publicKey);
-      setGasEstimate(sim.simulation?.minResourceFee ? `${sim.simulation.minResourceFee}` : '~100');
+      const assetsRaw = BigInt(Math.floor(parseFloat(amount || '0') * 1e7));
+      const sim =
+        mode === 'deposit'
+          ? await client.preview_deposit_to_shares(client as never, assetsRaw)
+          : await client.preview_withdraw(client as never, assetsRaw);
+      const minResourceFee =
+        sim.simulation && 'minResourceFee' in sim.simulation
+          ? sim.simulation.minResourceFee
+          : undefined;
+      setGasEstimate(minResourceFee ? `${minResourceFee}` : '~100');
     } catch {
       setGasEstimate('~100');
     }
-  }, [amount, client, mode, publicKey]);
+  }, [amount, client, mode]);
 
   useEffect(() => {
     if (status === 'loading') {

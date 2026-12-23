@@ -1,8 +1,17 @@
 {
-  "name": "agent",
+  "name": "neurowealth-agent",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neurowealth/NeuroWealth-Smartcontract.git",
+    "directory": "agent"
+  },
+  "description": "NeuroWealth AI agent: yield monitoring, rebalancing decisions and vault automation",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "dist/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
@@ -13,7 +22,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "dependencies": {
     "@opentelemetry/api": "^1.7.0",
     "@opentelemetry/exporter-jaeger": "^1.24.0",

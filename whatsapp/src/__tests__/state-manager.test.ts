@@ -1,7 +1,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert';
-import { InMemoryStateStore, setStateStore } from './stateStore';
-import { getSession, updateState, checkRateLimit, UserState } from './stateManager';
+import { InMemoryStateStore, setStateStore } from '../stateStore';
+import { getSession, updateState, checkRateLimit, UserState } from '../stateManager';
 
 // Conversation state and the per-phone rate limit (#691). Both are time-based,
 // so the clock is controlled rather than waited on.

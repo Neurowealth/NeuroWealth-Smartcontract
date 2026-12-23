@@ -1,0 +1,11 @@
+node_modules
+.next
+out
+dist
+build
+coverage
+target
+*.tsbuildinfo
+package-lock.json
+contract-spec.json
+whatsapp/lint.json

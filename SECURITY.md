@@ -1,5 +1,65 @@
 # Security Model
 
+## Reporting a Vulnerability
+
+**Please do not open public issues or pull requests for security vulnerabilities.**
+Public disclosure puts users and funds at risk and may disqualify a report from any
+bug bounty programme.
+
+The preferred reporting channel is GitHub Private Vulnerability Reporting, and it
+works only after a repository admin enables that setting:
+
+1. Open the repository's **Security** tab.
+2. Choose **Report a vulnerability**, or go directly to
+   <https://github.com/Neurowealth/NeuroWealth-Smartcontract/security/advisories/new>.
+3. Include the affected contract/function, impact, reproduction steps or a proof of
+   concept, and your preferred contact details.
+
+Confirm the form is actually available before you rely on it. The Security tab must
+show **Report a vulnerability**, and this API call must return `"enabled": true`:
+
+```bash
+gh api repos/Neurowealth/NeuroWealth-Smartcontract/private-vulnerability-reporting
+```
+
+The legacy `security@neurowealth.io` address is **not monitored and must not be used**.
+Do not use public issues, pull requests, discussions, or any other public channel to
+disclose vulnerability details.
+
+### If private reporting is unavailable
+
+If the **Report a vulnerability** button is missing, the advisory form is unreachable,
+or the API returns `"enabled": false`, Private Vulnerability Reporting is off:
+
+1. Do **not** paste vulnerability details, proofs of concept, screenshots of exploits,
+   or contract traces into a public issue, pull request, discussion, or comment.
+2. Open the **Private vulnerability reporting is unavailable** issue template, or open
+   an issue whose title is exactly `Private vulnerability reporting is unavailable`
+   and whose body contains **no vulnerability details**.
+3. Ask a maintainer to enable Private Vulnerability Reporting, or to open a draft
+   security advisory and invite you to it. Submit the full report only after that
+   private channel exists.
+
+This fallback is required because the reporting form is a repository setting. A pull
+request cannot turn it on.
+
+### Maintainer checklist
+
+Private Vulnerability Reporting cannot be enabled from a pull request. A repository
+admin must:
+
+1. Enable it under **Settings → Code security → Private vulnerability reporting → Enable**,
+   or run `./scripts/enable-private-vulnerability-reporting.sh`.
+2. Confirm `gh api repos/Neurowealth/NeuroWealth-Smartcontract/private-vulnerability-reporting`
+   returns `"enabled": true`.
+3. Confirm the **Report a vulnerability** button is visible to non-members on the
+   Security tab.
+4. Keep the scheduled **Private vulnerability reporting** workflow green. That workflow
+   runs `scripts/check-private-vulnerability-reporting.sh` against the live repository
+   setting and fails while the setting is disabled.
+
+---
+
 This document describes the security architecture, trust model, and threat model for the NeuroWealth Vault contract.
 
 ---
@@ -85,7 +145,7 @@ Depositors are un-privileged external accounts interacting with the vault to ear
   - Deposit USDC into the vault to mint proportional shares (`deposit`, `batch_deposit`).
   - Redeem vault shares for underlying USDC at any time (`withdraw`, `withdraw_all`).
   - Select individual yield strategy preferences (`set_user_strategy`).
-  - Call permissionless maintenance utilities (`touch_user_ttl`).
+  - Refresh the TTL of their own vault entries (`touch_user_ttl`). This requires the user's own authorization (`user.require_auth()`) and is rate limited per user.
 - **CANNOT**:
   - Withdraw funds belonging to other depositors.
   - Trigger vault rebalances or alter asset accounting.
@@ -203,8 +263,8 @@ The contract owner can upgrade the contract code. To protect against malicious o
 
 Soroban persistent entries (such as each user's `Shares` record) accrue state rent and expire if their TTL is not periodically extended:
 - **Pure Read-Only Getters**: `get_balance` and `get_shares` are side-effect free — they do **not** extend storage TTL. This keeps pure reads cheap and prevents read traffic from silently mutating ledger state.
-- **Explicit Maintenance**: Off-chain indexers or maintenance jobs should call the permissionless `touch_user_ttl(user)` to refresh a user's `Shares` TTL. State-changing calls (`deposit`, `withdraw`) already rewrite `Shares` and refresh its TTL during normal operation.
-- **Risk**: A long-dormant user who never transacts and whose entry is never touched could see their `Shares` entry expire and require restoration. Active users, and any indexer running `touch_user_ttl`, are unaffected.
+- **Explicit Maintenance**: `touch_user_ttl(user)` is **not** permissionless: it calls `user.require_auth()` and is rate limited per user, so an indexer or keeper cannot call it on a user's behalf without that user's authorization. A TTL-maintenance job can only succeed if it holds the user's signature (for example the user, or a wallet or session the user has authorized, submits the call) or if the user's own transactions refresh the entry. Anonymous third-party keepers are not supported by the current contract. State-changing calls (`deposit`, `withdraw`) already rewrite `Shares` and refresh its TTL during normal operation.
+- **Risk**: A long-dormant user who never transacts and whose entry is never touched could see their `Shares` entry expire and require restoration. Active users, and users who periodically submit an authorized `touch_user_ttl` call themselves, are unaffected. Operators must not assume an unauthenticated keeper can extend TTLs.
 
 ### 6. Fee-on-Transfer / Deflationary Asset Risk (Issue #603)
 
@@ -352,6 +412,8 @@ This register documents every owner-only and agent-only capability, the blast ra
 | set_user_deposit_cap | yes | - | - | - |
 | set_deposit_limits | yes | - | - | - |
 | set_limits | yes | - | - | - |
+| set_protocol_adapter | yes | - | - | - |
+| set_protocol_whitelisted | yes | - | - | - |
 | set_rebalance_cooldown | yes | - | - | - |
 | set_approval_ttl | yes | - | - | - |
 | set_blend_approval_ttl | yes | - | - | - |
@@ -364,10 +426,12 @@ This register documents every owner-only and agent-only capability, the blast ra
 | execute_migration_target | yes | - | - | - |
 | cancel_migration_target | yes | - | - | - |
 | set_migration_paused | yes | - | - | - |
+| add_allowed_migration_source | yes | - | - | - |
 | transfer_ownership | yes | - | - | - |
 | cancel_ownership_transfer | yes | - | - | - |
 | accept_ownership | - | - | - | pending owner |
-| touch_user_ttl | - | - | - | anyone |
+| touch_user_ttl | - | - | yes | - |
+| touch_user_asset_ttl | - | - | yes | - |
 | set_user_strategy | - | - | yes | - |
 | set_min_holding_period | yes | - | - | - |
 | get_min_holding_period | - | - | - | anyone |
@@ -520,7 +584,7 @@ to compound yield during this window:
 | `set_blend_approval_ttl` | Owner | 🟢 ALLOWED | Configuration changes should be possible during a pause |
 | `set_max_consecutive_failures` | Owner | 🟢 ALLOWED | Configuration changes should be possible during a pause |
 | `set_user_strategy` | User | 🟢 ALLOWED | Preference storage; no fund movement |
-| `touch_user_ttl` | Anyone | 🟢 ALLOWED | Permissionless TTL maintenance; no fund movement |
+| `touch_user_ttl` | User | 🟢 ALLOWED | User-authorized (`require_auth`), rate-limited TTL maintenance; no fund movement |
 | `initialize` | Deployer | 🟢 ALLOWED | Initialization runs before pause is even possible |
 
 ### Read-Only / View Functions

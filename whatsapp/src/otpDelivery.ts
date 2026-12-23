@@ -1,11 +1,16 @@
 import twilio from 'twilio';
+import { resolveSmsSenderNumber } from './smsConfig';
 
 export async function deliverOTP(phoneNumber: string, code: string): Promise<void> {
   const accountSid = process.env.TWILIO_ACCOUNT_SID;
   const authToken = process.env.TWILIO_AUTH_TOKEN;
-  const fromNumber = process.env.TWILIO_SMS_FROM;
+  const fromNumber = resolveSmsSenderNumber();
 
-  if (!accountSid || !authToken || !fromNumber) {
+  if (
+    accountSid === undefined || accountSid === '' ||
+    authToken === undefined || authToken === '' ||
+    fromNumber === undefined || fromNumber === ''
+  ) {
     throw new Error('OTP SMS delivery is not configured');
   }
 

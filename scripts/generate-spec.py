@@ -575,12 +575,28 @@ FUNCTION_METADATA = {
     },
     "touch_user_ttl": {
         "category": "maintenance",
-        "access": "public",
+        "access": "user",
         "description": "Extend persistent TTL for user shares entry with a per-user rate limit",
-        "requires_auth": False,
+        "requires_auth": True,
         "state_changing": True,
         "storage_type": "mixed",
         "query_only": False
+    },
+    "touch_user_asset_ttl": {
+        "category": "maintenance",
+        "access": "user",
+        "description": "Extend persistent TTL for a user's multi-asset Shares entry with a per-user rate limit",
+        "requires_auth": True,
+        "state_changing": True,
+        "storage_type": "mixed",
+        "query_only": False
+    },
+    "add_allowed_migration_source": {
+        "category": "management",
+        "access": "owner",
+        "description": "Allow-list a source vault for receive_migration",
+        "requires_auth": True,
+        "state_changing": True
     },
     "preview_deposit_to_shares": {
         "category": "queries",

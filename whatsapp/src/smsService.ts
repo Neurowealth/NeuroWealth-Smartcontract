@@ -1,7 +1,8 @@
 import twilio from "twilio";
-import pino from "pino";
+import { createLogger } from "./logger";
+import { resolveSmsSenderNumber } from "./smsConfig";
 
-const logger = pino({ name: "whatsapp-sms" });
+const logger = createLogger("sms");
 
 /**
  * Thin wrapper around the Twilio REST client, exposed as a mutable object so
@@ -12,11 +13,15 @@ export const smsClient = {
   async send(toNumber: string, body: string): Promise<string> {
     const accountSid = process.env.TWILIO_ACCOUNT_SID;
     const authToken = process.env.TWILIO_AUTH_TOKEN;
-    const from = process.env.TWILIO_SMS_FROM_NUMBER;
+    const from = resolveSmsSenderNumber();
 
-    if (!accountSid || !authToken || !from) {
+    if (
+      accountSid === undefined || accountSid === '' ||
+      authToken === undefined || authToken === '' ||
+      from === undefined || from === ''
+    ) {
       throw new Error(
-        "Twilio SMS is not configured (TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_SMS_FROM_NUMBER)",
+        "Twilio SMS is not configured (TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_SMS_FROM)",
       );
     }
 

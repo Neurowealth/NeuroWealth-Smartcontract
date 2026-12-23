@@ -6,6 +6,8 @@
  */
 
 import { getSanitizedErrorInfo, redactSensitiveData } from './errorSanitizer';
+import { logger } from './logger';
+import { publicConfig } from './config';
 
 export interface ObservabilityPayload {
   timestamp: string;
@@ -47,7 +49,7 @@ export function reportErrorToObservability(
   };
 
   // 1. Dispatch to remote observability URL if configured
-  const endpoint = process.env.NEXT_PUBLIC_OBSERVABILITY_URL;
+  const endpoint = publicConfig.observabilityUrl;
   if (endpoint && typeof window !== 'undefined') {
     try {
       const serialized = JSON.stringify(payload);
@@ -82,8 +84,11 @@ export function reportErrorToObservability(
   }
 
   // 3. Fallback safe console log
-  if (process.env.NODE_ENV !== 'production' || process.env.NEXT_PUBLIC_DEBUG_ERRORS === 'true') {
-    console.error(`[Observability:${surface}] ${payload.title} — ${payload.message}`, payload.digest ? `(digest: ${payload.digest})` : '');
+  if (process.env.NODE_ENV !== 'production' || publicConfig.debugErrors) {
+    logger.error(
+      `[Observability:${surface}] ${payload.title} — ${payload.message}`,
+      payload.digest ? `(digest: ${payload.digest})` : ''
+    );
   }
 
   return payload;

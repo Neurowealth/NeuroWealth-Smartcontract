@@ -1,0 +1,26 @@
+# NeuroWealth CODEOWNERS
+# This file defines the default reviewers for different areas of the codebase
+# GitHub will request reviews from these users/teams for pull requests
+# See https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Vault contract and related infrastructure
+neurowealth-vault/ @Neurowealth/maintainers
+
+# Scripts and GitHub workflows (CI/CD)
+scripts/ @Neurowealth/maintainers
+.github/workflows/ @Neurowealth/maintainers
+.github/ @Neurowealth/maintainers
+
+# Frontend
+frontend/ @Neurowealth/maintainers
+
+# Agent and WhatsApp services
+agent/ @Neurowealth/maintainers
+whatsapp/ @Neurowealth/maintainers
+
+# Package workspaces
+packages/ @Neurowealth/maintainers
+
+# Documentation
+*.md @Neurowealth/maintainers
+docs/ @Neurowealth/maintainers

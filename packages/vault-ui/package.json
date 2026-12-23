@@ -1,6 +1,19 @@
 {
   "name": "@neurowealth/vault-ui",
   "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neurowealth/NeuroWealth-Smartcontract.git",
+    "directory": "packages/vault-ui"
+  },
+  "homepage": "https://github.com/Neurowealth/NeuroWealth-Smartcontract#readme",
+  "bugs": {
+    "url": "https://github.com/Neurowealth/NeuroWealth-Smartcontract/issues"
+  },
   "description": "NeuroWealth Vault frontend components: DepositWithdrawModal and EarningsHistoryPage",
   "main": "src/index.ts",
   "types": "src/index.ts",
@@ -9,11 +22,12 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "typecheck": "tsc --noEmit",
     "lint": "eslint src --ext ts,tsx"
   },
   "dependencies": {
     "@neurowealth/vault-client": "^1.0.0",
-    "@stellar/stellar-sdk": "^12.0.0",
+    "@stellar/stellar-sdk": "^16.1.0",
     "date-fns": "^3.0.0",
     "react": ">=17.0.0",
     "react-dom": ">=17.0.0",
@@ -22,6 +36,8 @@
   "devDependencies": {
     "@testing-library/jest-dom": "^6.4.0",
     "@testing-library/react": "^14.2.0",
+    "@typescript-eslint/eslint-plugin": "^8.71.2",
+    "@typescript-eslint/parser": "^8.71.2",
     "@types/react": "^18.2.0",
     "@types/react-dom": "^18.2.0",
     "@vitejs/plugin-react": "^4.0.0",
@@ -29,6 +45,7 @@
     "axe-core": "^4.9.0",
     "eslint": "^8.0.0",
     "eslint-plugin-react": "^7.12.4",
+    "eslint-plugin-react-hooks": "^5.2.0",
     "jsdom": "^24.0.0",
     "postcss": "^8.4.0",
     "tailwindcss": "^3.4.0",

@@ -41,7 +41,16 @@ To maintain consistency and avoid CI drift across services, all Node packages fo
 | `frontend/` | ESLint 8 / legacy JSON | `.eslintrc.json` | `next/core-web-vitals` + shared TS rules |
 | `agent/` | ESLint 9 / Flat Config | `eslint.config.mjs` | `@eslint/js`, `typescript-eslint` |
 | `whatsapp/` | ESLint 8 / legacy JSON | `.eslintrc.json` | `eslint:recommended`, `@typescript-eslint/recommended` |
+| `packages/admin-panel/` | ESLint 8 / legacy JSON | `.eslintrc.json` | `next/core-web-vitals`, `next/typescript` + shared TS rules |
 | `packages/vault-ui/` | ESLint 8 / legacy JSON | `.eslintrc.json` (inherits) | `eslint:recommended`, `plugin:react/recommended` |
+
+---
+
+## Formatting Policy (Prettier vs. `cargo fmt`)
+
+- **Rust (`neurowealth-vault/`)**: `cargo fmt --all -- --check` is strictly enforced in CI.
+- **JavaScript / TypeScript / Docs**: ESLint and `tsc --noEmit` are enforced per package in CI. Automated repository-wide Prettier checks are intentionally **not** enforced in CI (out of scope to avoid noisy formatting-only churn across packages with pre-existing style variance).
+- Root `.editorconfig`, `.prettierrc.json`, and `.prettierignore` are provided as the recommended formatting baseline when authoring or editing files.
 
 ---
 

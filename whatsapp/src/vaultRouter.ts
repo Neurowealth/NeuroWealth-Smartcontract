@@ -2,6 +2,10 @@ import { Keypair } from '@stellar/stellar-sdk';
 import { VaultClient, VaultError, VaultErrorCode } from '@neurowealth/vault-client';
 import { getWallet, getDecryptedSecretKey } from './walletService';
 import { INPUT_LIMITS, SAFE_OVERSIZE_REPLY, boundText } from './inputBounds';
+import { isValidStrategy, type Strategy } from './contractLimits';
+import { createLogger } from './logger';
+
+const logger = createLogger('vault-router');
 
 function rejectUnusableAddress(publicKey: string): string | null {
   const checked = boundText(publicKey, INPUT_LIMITS.address);
@@ -10,14 +14,11 @@ function rejectUnusableAddress(publicKey: string): string | null {
 
 function requireEnv(name: string): string {
   const value = process.env[name];
-  if (!value) {
+  if (value === undefined || value === '') {
     throw new Error(`${name} must be set; refusing to use an unsafe vault contract default`);
   }
   return value;
 }
-
-const SOROBAN_RPC_URL = requireEnv('SOROBAN_RPC_URL');
-const VAULT_CONTRACT_ID = requireEnv('VAULT_CONTRACT_ID');
 
 /** USDC has 7 decimal places on this vault; see contractLimits.ts's own USDC_DECIMALS. */
 const USDC_DECIMALS = 7;
@@ -32,7 +33,36 @@ function fromStroops(stroops: bigint): number {
 }
 
 function vaultClient(): VaultClient {
-  return new VaultClient({ contractId: VAULT_CONTRACT_ID, rpcUrl: SOROBAN_RPC_URL });
+  return new VaultClient({
+    contractId: requireEnv('VAULT_CONTRACT_ID'),
+    rpcUrl: requireEnv('SOROBAN_RPC_URL'),
+  });
+}
+
+function toStrategySymbol(strategy: string): Strategy | null {
+  const symbol = strategy.trim().toLowerCase();
+  return isValidStrategy(symbol) ? symbol : null;
+}
+
+/**
+ * Submit `set_user_strategy` and refuse to report success without the
+ * transaction hash the vault client returns (#1107).
+ */
+async function applyUserStrategy(
+  client: VaultClient,
+  signer: Keypair,
+  publicKey: string,
+  strategy: string,
+): Promise<{ ok: true; txHash: string; symbol: Strategy } | { ok: false; message: string }> {
+  const symbol = toStrategySymbol(strategy);
+  if (!symbol) {
+    return { ok: false, message: 'Invalid strategy specified on-chain transaction failed.' };
+  }
+  const result = await client.set_user_strategy(signer, publicKey, symbol);
+  if (result.hash === undefined || result.hash === '') {
+    throw new Error('set_user_strategy: transaction did not return a hash');
+  }
+  return { ok: true, txHash: result.hash, symbol };
 }
 
 /**
@@ -83,11 +113,11 @@ async function loadSigner(phoneHash: string): Promise<LoadedSigner | { error: st
     return { error: 'Wallet not initialized.' };
   }
   const addressError = rejectUnusableAddress(wallet.publicKey);
-  if (addressError) {
+  if (addressError !== null) {
     return { error: addressError };
   }
   const secret = await getDecryptedSecretKey(phoneHash);
-  if (!secret) {
+  if (secret === null) {
     return { error: 'Wallet not initialized.' };
   }
   return { publicKey: wallet.publicKey, signer: Keypair.fromSecret(secret) };
@@ -119,27 +149,19 @@ export async function getPortfolio(phoneHash: string): Promise<UserPortfolio> {
   try {
     const client = vaultClient();
     const sourcePublicKey = wallet.publicKey;
-    const [balanceRaw, rawStrategy, exchangeRateRaw, totalAssetsRaw, totalSharesRaw] = await Promise.all([
+    const [balanceRaw, rawStrategy, userApyRaw] = await Promise.all([
       client.get_balance(wallet.publicKey, sourcePublicKey),
       client.get_user_strategy(wallet.publicKey, sourcePublicKey),
-      client.get_exchange_rate(sourcePublicKey),
-      client.get_total_assets(sourcePublicKey),
-      client.get_total_shares(sourcePublicKey),
+      client.get_user_apy(wallet.publicKey, sourcePublicKey).catch(() => 0n),
     ]);
 
     const balance = fromStroops(balanceRaw);
     const strategy = STRATEGY_MAP[String(rawStrategy)] || 'Balanced';
-    const exchangeRateFromContract = fromStroops(exchangeRateRaw);
-    const totalAssets = fromStroops(totalAssetsRaw);
-    const totalShares = fromStroops(totalSharesRaw);
+    const apy = Number((Number(userApyRaw) / 100).toFixed(2));
 
-    const exchangeRate = exchangeRateFromContract || (totalShares > 0 ? totalAssets / totalShares : 1.0);
-    const apy = totalAssets > 0 && totalShares > 0
-      ? Number((((totalAssets / totalShares - 1) * 365 * 100).toFixed(2)))
-      : 0;
-
-    const usdEquivalent = balance * exchangeRate;
-    const dailyEarnings = balance > 0 ? (balance * (apy / 100)) / 365 : 0;
+    // get_balance already returns the user's USDC asset value (1 USDC = $1.00 USD).
+    const usdEquivalent = Number(balance.toFixed(2));
+    const dailyEarnings = balance > 0 && apy > 0 ? (balance * (apy / 100)) / 365 : 0;
 
     return {
       balance,
@@ -149,7 +171,7 @@ export async function getPortfolio(phoneHash: string): Promise<UserPortfolio> {
       dailyEarnings: Number(dailyEarnings.toFixed(4))
     };
   } catch (err) {
-    console.warn('Failed to fetch vault state from Soroban RPC:', err);
+    logger.warn({ err }, 'Failed to fetch vault state from Soroban RPC');
     return {
       balance: 0,
       usdEquivalent: 0,
@@ -177,12 +199,20 @@ export async function handleDeposit(
     return { success: false, txHash: '', message: loaded.error };
   }
 
-  const selectedStrategy = strategy || 'Balanced';
+  const selectedStrategy = strategy !== undefined && strategy !== '' ? strategy : 'Balanced';
 
   try {
     const client = vaultClient();
+    // The deposit invocation has no strategy argument. Persist the choice
+    // with set_user_strategy before claiming the deposit succeeded (#1107).
+    if (strategy !== undefined && strategy !== '') {
+      const applied = await applyUserStrategy(client, loaded.signer, loaded.publicKey, strategy);
+      if (!applied.ok) {
+        return { success: false, txHash: '', message: applied.message };
+      }
+    }
     const result = await client.deposit(loaded.signer, loaded.publicKey, toStroops(amount));
-    if (!result.hash) {
+    if (result.hash === undefined || result.hash === '') {
       throw new Error('deposit: transaction did not return a hash');
     }
 
@@ -192,7 +222,7 @@ export async function handleDeposit(
       message: `Deposited ${amount} USDC into your ${selectedStrategy} strategy.\nTransaction Hash: ${result.hash.substring(0, 10)}...\nConfirmed on Stellar.`
     };
   } catch (err) {
-    console.warn('Deposit failed:', err);
+    logger.warn({ err }, 'Deposit failed');
     return { success: false, txHash: '', message: friendlyVaultErrorMessage(err) };
   }
 }
@@ -214,14 +244,14 @@ export async function handleWithdraw(
     return { success: false, txHash: '', message: loaded.error };
   }
 
-  const withdrawAmountText = withdrawAll ? 'all funds' : `${amount} USDC`;
+  const withdrawAmountText = withdrawAll === true ? 'all funds' : `${amount} USDC`;
 
   try {
     const client = vaultClient();
-    const result = withdrawAll
+    const result = withdrawAll === true
       ? await client.withdraw_all(loaded.signer, loaded.publicKey)
       : await client.withdraw(loaded.signer, loaded.publicKey, toStroops(amount as number));
-    if (!result.hash) {
+    if (result.hash === undefined || result.hash === '') {
       throw new Error('withdraw: transaction did not return a hash');
     }
 
@@ -231,41 +261,38 @@ export async function handleWithdraw(
       message: `Withdrew ${withdrawAmountText} from vault contract.\nTransaction Hash: ${result.hash.substring(0, 10)}...\nFunds sent directly to your wallet.`
     };
   } catch (err) {
-    console.warn('Withdraw failed:', err);
+    logger.warn({ err }, 'Withdraw failed');
     return { success: false, txHash: '', message: friendlyVaultErrorMessage(err) };
   }
 }
 
 /**
- * Updates the user's strategy on the vault contract.
- *
- * NOT part of #1001's scope (which names only handleDeposit/handleWithdraw)
- * and still fabricates txHash via Math.random() below. Flagged here
- * deliberately rather than silently fixed alongside the two above - see the
- * PR description for why this is disclosed, not changed, in this change.
+ * Updates the user's strategy on the vault contract via `set_user_strategy`.
+ * Success is reported only after the client returns a transaction hash (#1107).
  */
 export async function handleStrategyUpdate(
   phoneHash: string,
   strategy: string
 ): Promise<{ success: boolean; txHash: string; message: string }> {
-  const wallet = await getWallet(phoneHash);
-  if (!wallet) {
-    return { success: false, txHash: '', message: 'Wallet not initialized.' };
-  }
-  const addressError = rejectUnusableAddress(wallet.publicKey);
-  if (addressError) {
-    return { success: false, txHash: '', message: addressError };
+  const loaded = await loadSigner(phoneHash);
+  if ('error' in loaded) {
+    return { success: false, txHash: '', message: loaded.error };
   }
 
-  if (strategy.toUpperCase() === 'INVALID') {
-    return { success: false, txHash: '', message: 'Invalid strategy specified on-chain transaction failed.' };
+  try {
+    const client = vaultClient();
+    const applied = await applyUserStrategy(client, loaded.signer, loaded.publicKey, strategy);
+    if (!applied.ok) {
+      return { success: false, txHash: '', message: applied.message };
+    }
+
+    return {
+      success: true,
+      txHash: applied.txHash,
+      message: `Strategy updated to ${strategy.toUpperCase()}. The AI agent will rebalance your portfolio on the next scheduled run.\nTransaction Hash: ${applied.txHash.substring(0, 10)}...`
+    };
+  } catch (err) {
+    logger.warn({ err }, 'Strategy update failed');
+    return { success: false, txHash: '', message: friendlyVaultErrorMessage(err) };
   }
-
-  const txHash = `0x${Buffer.from(Math.random().toString()).toString('hex').substring(0, 64)}`;
-
-  return {
-    success: true,
-    txHash,
-    message: `Strategy updated to ${strategy.toUpperCase()}. The AI agent will rebalance your portfolio on the next scheduled run.\nTransaction Hash: ${txHash.substring(0, 10)}...`
-  };
 }

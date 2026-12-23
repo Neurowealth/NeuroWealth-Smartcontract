@@ -45,13 +45,13 @@ LIB_VARIANTS=()
 IN_ENUM=0
 while IFS= read -r line; do
   # Detect start of the DataKey enum
-  if echo "$line" | grep -qE '^[[:space:]]*pub[[:space:]]+enum[[:space:]]+DataKey'; then
+  if grep -qE '^[[:space:]]*pub[[:space:]]+enum[[:space:]]+DataKey' <<< "$line"; then
     IN_ENUM=1
     continue
   fi
   # Detect end of enum — the closing brace at the start of a line, once
   # we're already inside the enum block.
-  if [ "$IN_ENUM" -eq 1 ] && echo "$line" | grep -qE '^[[:space:]]*\}'; then
+  if [ "$IN_ENUM" -eq 1 ] && grep -qE '^[[:space:]]*\}' <<< "$line"; then
     break
   fi
   if [ "$IN_ENUM" -eq 1 ]; then
@@ -84,13 +84,13 @@ IN_BLOCK=0
 PAST_HEADER=0
 while IFS= read -r line; do
   # Detect the fenced code block start after the DataKey Structure heading
-  if echo "$line" | grep -qE '^[[:space:]]*##[[:space:]]+DataKey[[:space:]]+Structure'; then
+  if grep -qE '^[[:space:]]*##[[:space:]]+DataKey[[:space:]]+Structure' <<< "$line"; then
     PAST_HEADER=1
     continue
   fi
   # Only start looking for code fences once we're past the right heading,
   # so an unrelated earlier ``` block in the doc isn't mistaken for this one.
-  if [ "$PAST_HEADER" -eq 1 ] && echo "$line" | grep -qE '^[[:space:]]*```'; then
+  if [ "$PAST_HEADER" -eq 1 ] && grep -qE '^[[:space:]]*```' <<< "$line"; then
     if [ "$IN_BLOCK" -eq 0 ]; then
       IN_BLOCK=1
       continue
@@ -180,11 +180,11 @@ fi
 EXT_VARIANTS=()
 IN_EXT_ENUM=0
 while IFS= read -r line; do
-  if echo "$line" | grep -qE '^[[:space:]]*pub[[:space:]]+enum[[:space:]]+DataKeyExt'; then
+  if grep -qE '^[[:space:]]*pub[[:space:]]+enum[[:space:]]+DataKeyExt' <<< "$line"; then
     IN_EXT_ENUM=1
     continue
   fi
-  if [ "$IN_EXT_ENUM" -eq 1 ] && echo "$line" | grep -qE '^[[:space:]]*\}'; then
+  if [ "$IN_EXT_ENUM" -eq 1 ] && grep -qE '^[[:space:]]*\}' <<< "$line"; then
     break
   fi
   if [ "$IN_EXT_ENUM" -eq 1 ]; then

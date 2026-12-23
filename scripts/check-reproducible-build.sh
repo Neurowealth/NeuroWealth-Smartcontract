@@ -27,7 +27,8 @@
 #
 # Arguments:
 #   work_dir  Scratch directory for the two build roots
-#             (default: a fresh mktemp -d; kept on failure for inspection)
+#             (default: a fresh mktemp -d; removed on exit unless
+#              KEEP_REPRO_WORK_DIR=true)
 #
 # Requirements: git, cargo with the wasm32-unknown-unknown target, wasm-opt,
 # and sha256sum or shasum. Run from anywhere inside the repository.
@@ -35,8 +36,41 @@
 
 set -euo pipefail
 
+show_help() {
+  sed -n '2,/^# ===/p' "$0" | sed 's/^# *//' | sed '/^===/d'
+  cat <<'EOF'
+
+Options:
+  -h, --help       Show this help message and exit.
+  [work_dir]       Optional scratch directory for the two build roots.
+
+Environment:
+  KEEP_REPRO_WORK_DIR=true  Keep an automatically-created directory for
+                            failure inspection.
+EOF
+}
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  show_help
+  exit 0
+fi
+
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-WORK_DIR="${1:-$(mktemp -d "${TMPDIR:-/tmp}/nw-repro-XXXXXX")}"
+KEEP_REPRO_WORK_DIR="${KEEP_REPRO_WORK_DIR:-false}"
+OWNED_WORK_DIR=false
+if [[ -n "${1:-}" ]]; then
+  WORK_DIR="$1"
+else
+  WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nw-repro-XXXXXX")"
+  OWNED_WORK_DIR=true
+fi
+
+cleanup_work_dir() {
+  if [[ "$OWNED_WORK_DIR" == true && "$KEEP_REPRO_WORK_DIR" != true ]]; then
+    rm -rf "$WORK_DIR"
+  fi
+}
+trap cleanup_work_dir EXIT INT TERM
 
 # Deliberately different directory names (and lengths) for the two roots.
 BUILD_A="$WORK_DIR/a"
@@ -92,7 +126,6 @@ echo
 
 if [ "$HASH_A" = "$HASH_B" ]; then
   echo "PASS: builds are byte-identical (sha256 $HASH_A)"
-  rm -rf "$WORK_DIR"
   exit 0
 fi
 
@@ -100,7 +133,11 @@ echo "FAIL: WASM artifacts differ between the two build roots."
 echo "  build A: $WASM_A ($SIZE_A bytes, $HASH_A)"
 echo "  build B: $WASM_B ($SIZE_B bytes, $HASH_B)"
 echo
-echo "Both artifacts are kept in $WORK_DIR for root-cause analysis."
+if [[ "$OWNED_WORK_DIR" == true && "$KEEP_REPRO_WORK_DIR" != true ]]; then
+  echo "The temporary work directory will be removed on exit."
+else
+  echo "Both artifacts are kept in $WORK_DIR for root-cause analysis."
+fi
 echo "Common nondeterminism sources to check:"
 echo "  - absolute paths embedded in the binary (panic messages, debug info):"
 echo "      strings on both files and diff; fix with"

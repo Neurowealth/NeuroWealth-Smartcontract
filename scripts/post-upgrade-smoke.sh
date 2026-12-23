@@ -28,7 +28,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ARTIFACTS_DIR="$SCRIPT_DIR/e2e-artifacts"
 DEFAULT_SNAPSHOT="$ARTIFACTS_DIR/pre_upgrade_snapshot.json"
 DEFAULT_OUTPUT="$ARTIFACTS_DIR/post_upgrade_smoke.txt"

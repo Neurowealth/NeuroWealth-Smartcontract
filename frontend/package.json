@@ -1,7 +1,17 @@
 {
   "name": "neurowealth-frontend",
+  "license": "MIT",
   "version": "1.0.0",
+  "description": "NeuroWealth web dashboard (Next.js) for vault deposits, withdrawals and portfolio analytics",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neurowealth/NeuroWealth-Smartcontract.git",
+    "directory": "frontend"
+  },
   "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",

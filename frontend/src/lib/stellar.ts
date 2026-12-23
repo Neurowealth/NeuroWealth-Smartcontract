@@ -9,6 +9,8 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { getBrowserTestHarness } from "./browserTestHarness";
+import { getRequiredPublicConfig, publicConfig } from "./config";
+import { logger } from "./logger";
 import { signWithFreighter, classifyWalletError } from "./freighter";
 import {
   EMPTY_VAULT_STATE,
@@ -24,24 +26,10 @@ export type VaultStateResult =
   | { ok: true; state: VaultState }
   | { ok: false; error: string };
 
-function requirePublicEnv(name: string): string {
-  const value = process.env[name];
-  if (!value) {
-    throw new Error(
-      `${name} must be set; refusing to use an unsafe vault contract default`,
-    );
-  }
-  return value;
-}
-
-const RPC_URL = requirePublicEnv("NEXT_PUBLIC_SOROBAN_RPC_URL");
-const NETWORK_PASSPHRASE = requirePublicEnv(
-  "NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE",
-);
-const VAULT_CONTRACT_ID = requirePublicEnv("NEXT_PUBLIC_VAULT_CONTRACT_ID");
+const { sorobanRpcUrl: RPC_URL, networkPassphrase: NETWORK_PASSPHRASE, vaultContractId: VAULT_CONTRACT_ID } = getRequiredPublicConfig();
 
 export const server = new rpc.Server(RPC_URL, {
-  allowHttp: process.env.NEXT_PUBLIC_E2E_TESTS === "true",
+  allowHttp: publicConfig.e2eTests,
 });
 export const networkPassphrase = NETWORK_PASSPHRASE;
 
@@ -138,7 +126,7 @@ export async function fetchVaultState(
       }),
     };
   } catch (err) {
-    console.warn("Failed to fetch vault state from Soroban RPC:", err);
+    logger.warn("Failed to fetch vault state from Soroban RPC:", err);
     return {
       ok: false,
       error:

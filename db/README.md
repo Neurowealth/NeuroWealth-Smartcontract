@@ -2,6 +2,24 @@
 
 PostgreSQL / Supabase schema for tracking user positions, transaction history, yield performance, and audit trails.
 
+## Package Status: Internal Source Folder
+
+`db/` is **not a publishable or importable package**. It has no `package.json`,
+is not listed in the root `package.json` `workspaces`, and is not published to
+npm. Treat it as an internal source-of-truth folder:
+
+- `db/types.ts` holds the canonical generated TypeScript types and Supabase
+  `Database` interface. It is regenerated from `supabase/migrations/*.sql` by
+  `scripts/generate-db-types.py` and verified in CI by
+  `scripts/check-schema-drift.py`.
+- `db/client.ts` is a helper module intended for consumption via
+  repo-relative imports (e.g. `import ... from '../../db/client'`) by code
+  inside this repository only.
+- Do not depend on `db/` from outside this repository, and do not publish it
+  as a package. If a consumer needs these types, import the generated
+  declarations through the repository or regenerate them with
+  `scripts/generate-db-types.py`.
+
 ## Single Source of Truth: Migrations
 
 **All database schema changes must be made as Supabase migrations in `supabase/migrations/`.**
@@ -9,7 +27,7 @@ PostgreSQL / Supabase schema for tracking user positions, transaction history, y
 The schema is maintained through versioned migration files:
 - `20260728000000_init_neurowealth_schema.sql` — Core tables, indexes, RLS policies, and audit triggers
 - `20260923000000_agent_state.sql` — Agent key/value state table
-- `20260924000000_whatsapp_wallets.sql` — WhatsApp wallet storage
+- `20260924000001_whatsapp_wallets.sql` — WhatsApp wallet storage
 
 ### Creating New Migrations
 

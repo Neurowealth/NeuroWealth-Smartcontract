@@ -168,8 +168,8 @@ at startup.
 | `ENCRYPTION_KEY` | **yes in any shared or prod environment** | insecure built-in string | Secret used to derive the AES-256-GCM key for custodial secrets. Use ≥ 32 random bytes. Rotating it makes existing encrypted secrets undecryptable. |
 | `PHONE_HASH_SALT` | **yes in any shared or prod environment** | insecure built-in string | Salt for SHA-256 phone hashing. Changing it orphans every existing session and wallet. |
 | `TWILIO_AUTH_TOKEN` | **yes** | — | Verifies the `X-Twilio-Signature` header on every webhook request (`src/twilioSignature.ts`). If unset, every webhook request is rejected with `500`. |
-| `TWILIO_ACCOUNT_SID` | **yes for OTP delivery** | — | Twilio account used by `src/otpDelivery.ts` to send verification SMS. |
-| `TWILIO_SMS_FROM` | **yes for OTP delivery** | — | Twilio phone number with SMS capability, in E.164 format. |
+| `TWILIO_ACCOUNT_SID` | **yes for OTP delivery** | — | Twilio account used by `src/smsService.ts` and `src/otpDelivery.ts` to send verification SMS. |
+| `TWILIO_SMS_FROM` | **yes for OTP delivery** | — | Canonical Twilio SMS sender number in E.164 format (`TWILIO_SMS_FROM_NUMBER` accepted only as deprecated fallback). |
 | `ENCRYPTION_KEY` | **yes** | — (boot fails if unset) | Current key-encryption key (KEK) that wraps the per-wallet data keys. ≥ 32 chars, `openssl rand -hex 32`. Rotate with the runbook below, never by simply replacing it. |
 | `ENCRYPTION_KEY_VERSION` | no | `1` | Label stored with every wrapped data key. Bump it whenever `ENCRYPTION_KEY` changes. |
 | `ENCRYPTION_KEY_RETIRED` | during a rotation | empty | `version=key,version=key` of previous KEKs, needed until `npm run rotate-keys` has finished. |
@@ -233,7 +233,21 @@ ngrok http 3000           # expose the webhook
 
 In the Twilio console (Messaging → WhatsApp sandbox or sender), set **"When a
 message comes in"** to `https://<ngrok-host>/api/whatsapp/webhook`, method
-`POST`, and set `TWILIO_WEBHOOK_URL` to that same URL. `GET /health` returns `{"status":"ok"}` for liveness checks.
+`POST`, and set `TWILIO_WEBHOOK_URL` to that same URL. If status callbacks are
+enabled, set the status callback URL to `https://<ngrok-host>/api/whatsapp/status`
+and set `TWILIO_STATUS_CALLBACK_URL` to that exact URL so `X-Twilio-Signature`
+verification matches behind proxies or tunnels. `GET /health` returns `{"status":"ok"}` for liveness checks.
+
+## Running with Docker
+
+Build the multi-stage production image from the repository root (required so the local `file:../packages/vault-client` dependency is built into the image):
+
+```bash
+docker build -f whatsapp/Dockerfile -t neurowealth-whatsapp .
+docker run --rm --env-file whatsapp/.env -p 3000:3000 neurowealth-whatsapp
+```
+
+The runtime stage runs `node dist/index.js` as a non-root `whatsapp` user with `NODE_ENV=production`, exposes port `3000` (overridable via `PORT`), and probes `GET /health` in its Docker `HEALTHCHECK`. All required production variables enforced by `src/envGuard.ts` must be provided at runtime.
 
 ## Custodial key custody and rotation (#944)
 
@@ -292,6 +306,34 @@ Vault Transit, an HSM) makes the KEK non-exportable and gives per-call audit
 logs and provider-side rotation; `key_version` then stores the provider's key
 id/version, and `rotate-keys` keeps working unchanged. This is the recommended
 next step for production holding real funds.
+
+## Logging and PII policy (#1297)
+
+All modules log through the shared pino logger (`src/logger.ts`) as structured
+JSON. The policy for personally identifiable information:
+
+- **Phone numbers are never logged raw.** Inbound `From` values and outbound
+  callback `To` values are identified in logs only by `phoneHash`
+  (`hashPhoneNumber`, SHA-256 with `PHONE_HASH_SALT`) or, for delivery
+  callbacks, the Twilio `MessageSid`. The one place a recipient reaches a log
+  line (`messageDeliveryService.ts` missing-SID warning) logs the salted hash,
+  not the number.
+- **Provider error text is redacted before persistence.** Twilio
+  `ErrorMessage` strings pass through `redactErrorMessage`, which strips
+  phone-number-like substrings, before being stored in
+  `whatsapp_message_deliveries.error_reason`.
+- **Recipient numbers at rest are encrypted.** `whatsapp_message_deliveries`
+  stores `to_encrypted`/`to_iv`/`to_tag` (AES-256-GCM under the KEK) alongside
+  `phone_hash`; the raw number is only decrypted in memory for a retry resend.
+- **Request bodies are never logged.** Webhook handlers log bounded field
+  names/reasons and IDs, not `req.body`.
+- **Webhook payload size is capped.** Both parsers in `index.ts` enforce a
+  16kb limit (`WEBHOOK_BODY_LIMIT`); Twilio callbacks are small
+  form-encoded posts, and oversized bodies are rejected with 413 (#1298).
+
+When adding log statements, keep phone numbers, message bodies, OTP codes and
+provider payloads out of log fields; prefer `phoneHash`, `messageSid`, or
+`reqId` correlation IDs.
 
 ## Security notes and known gaps
 

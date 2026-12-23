@@ -1,7 +1,17 @@
 {
   "name": "neurowealth-whatsapp",
+  "license": "MIT",
   "version": "1.0.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Neurowealth/NeuroWealth-Smartcontract.git",
+    "directory": "whatsapp"
+  },
   "description": "WhatsApp Bot Handler with OTP verification for NeuroWealth",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
@@ -10,7 +20,7 @@
     "dev": "ts-node src/index.ts",
     "lint": "eslint src --ext .ts",
     "lint:fix": "eslint src --ext .ts --fix",
-    "test": "tsc && node --test dist"
+    "test": "npm run build && node --test"
   },
   "dependencies": {
     "@neurowealth/vault-client": "file:../packages/vault-client",

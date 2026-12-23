@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   X,
@@ -19,6 +19,9 @@ import {
 } from "@/lib/freighter";
 import { getExplorerNetworkSegment } from "@/lib/stellar";
 import { getBrowserTestHarness } from "@/lib/browserTestHarness";
+import { getRequiredPublicConfig } from "@/lib/config";
+import { reportErrorToObservability } from "@/lib/observability";
+import { logger } from "@/lib/logger";
 import { useTranslations } from "next-intl";
 import {
   rpc,
@@ -29,16 +32,11 @@ import {
   BASE_FEE,
 } from "@stellar/stellar-sdk";
 
-const RPC_URL =
-  process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ||
-  "https://soroban-testnet.stellar.org";
-const NETWORK_PASSPHRASE =
-  process.env.NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE ||
-  "Test SDF Network ; September 2015";
-// No hard-coded fallback: using an unknown contract would silently operate on
-// the wrong vault. The modal disables itself and surfaces an error when this
-// env var is absent, matching the guard in stellar.ts.
-const VAULT_CONTRACT_ID = process.env.NEXT_PUBLIC_VAULT_CONTRACT_ID ?? null;
+const {
+  sorobanRpcUrl: RPC_URL,
+  networkPassphrase: NETWORK_PASSPHRASE,
+  vaultContractId: VAULT_CONTRACT_ID,
+} = getRequiredPublicConfig();
 
 type TxErrorKind =
   | Exclude<WalletErrorKind, "user_rejected">
@@ -86,6 +84,12 @@ export const ActionModal: React.FC<ActionModalProps> = ({
     deposit: null,
     withdraw: null,
   });
+  // Optimistic balance delta currently applied for each action, kept in a ref
+  // so dismissing a pending transaction can roll it back exactly once.
+  const optimisticDeltas = useRef<Record<ActionType, number>>({
+    deposit: 0,
+    withdraw: 0,
+  });
   const [submissions, setSubmissions] = useState<ActionSubmissions>({
     deposit: { phase: "idle", requestId: null },
     withdraw: { phase: "idle", requestId: null },
@@ -96,6 +100,31 @@ export const ActionModal: React.FC<ActionModalProps> = ({
   const dialogRef = useRef<HTMLDivElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const [portalRoot, setPortalRoot] = useState<HTMLDivElement | null>(null);
+  const submission = submissions[type];
+  const loading = submission.phase !== "idle";
+
+  const handleResetAndClose = useCallback(() => {
+    if (!loading) {
+      setAmount("");
+      setTxSuccess(false);
+      setTxHash("");
+      setTxError(null);
+    }
+
+    onClose();
+  }, [loading, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        handleResetAndClose();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [handleResetAndClose, isOpen]);
 
   useEffect(() => {
     if (!isOpen || typeof document === "undefined") return;
@@ -142,8 +171,6 @@ export const ActionModal: React.FC<ActionModalProps> = ({
 
   if (!isOpen) return null;
 
-  const submission = submissions[type];
-  const loading = submission.phase !== "idle";
   const numAmount = parseFloat(amount) || 0;
   const estimatedShares = (numAmount / exchangeRate).toFixed(4);
 
@@ -172,7 +199,12 @@ export const ActionModal: React.FC<ActionModalProps> = ({
     setTxSuccess(false);
     setTxError(null);
     let submissionStarted = false;
-    let optimisticBalanceDelta = 0;
+    // A completion only counts while this request is still the active one.
+    // Dismissing a pending transaction clears the active request, so a late
+    // poll result for it (or for an older request) is ignored instead of
+    // re-rendering success or firing downstream updates.
+    const isCurrentRequest = () =>
+      activeSubmissions.current[actionType] === requestId;
 
     // Helper: clear the submission lock for this request.
     const clearLock = () => {
@@ -273,19 +305,28 @@ export const ActionModal: React.FC<ActionModalProps> = ({
       // be preserved even while confirmation is still pending, so a later polling
       // step can't relabel a genuine submission as a failure.
       setTxHash(sendResult.hash);
-      optimisticBalanceDelta =
+      const optimisticBalanceDelta =
         actionType === "deposit" ? numAmount : -numAmount;
+      optimisticDeltas.current[actionType] = optimisticBalanceDelta;
       onOptimisticBalanceChange?.(optimisticBalanceDelta);
 
       const confirmation = testHarness
         ? await testHarness.pollTransaction(sendResult.hash)
         : await server!.pollTransaction(sendResult.hash, { attempts: 10 });
 
+      if (!isCurrentRequest()) {
+        // Dismissed while polling. The delta was already rolled back on
+        // dismiss, so this late result changes nothing.
+        return;
+      }
+
       if (confirmation.status === "SUCCESS") {
+        optimisticDeltas.current[actionType] = 0;
         setTxSuccess(true);
         clearLock();
         onTransactionConfirmed?.();
       } else if (confirmation.status === "FAILED") {
+        optimisticDeltas.current[actionType] = 0;
         onOptimisticBalanceChange?.(-optimisticBalanceDelta);
         setTxError({
           kind: "submission_failed",
@@ -294,10 +335,17 @@ export const ActionModal: React.FC<ActionModalProps> = ({
         clearLock();
       }
     } catch (err) {
-      console.error("Transaction execution failed:", err);
-      // Roll back any optimistic balance delta applied before the throw.
-      if (submissionStarted && optimisticBalanceDelta !== 0) {
-        onOptimisticBalanceChange?.(-optimisticBalanceDelta);
+      if (!isCurrentRequest()) return;
+      logger.error("Transaction execution failed:", err);
+      setTxError({ kind: "unknown", message: t("transactionFailed") });
+      canRetry = !submissionStarted;
+    } finally {
+      if (canRetry && activeSubmissions.current[actionType] === requestId) {
+        activeSubmissions.current[actionType] = null;
+        setSubmissions((current) => ({
+          ...current,
+          [actionType]: { phase: "idle", requestId: null },
+        }));
       }
       setTxError({ kind: "unknown", message: t("transactionFailed") });
       // Always clear the lock so the button is never permanently disabled (#1099).
@@ -306,6 +354,16 @@ export const ActionModal: React.FC<ActionModalProps> = ({
   };
 
   const handleDismissPending = () => {
+    // Roll back the optimistic balance first, so the dashboard does not keep
+    // showing a balance for a transaction the user dismissed. Clearing the
+    // delta before notifying keeps the rollback to exactly once, and
+    // clearing the active request makes the in-flight poll a no-op when it
+    // eventually returns.
+    const optimisticDelta = optimisticDeltas.current[type];
+    optimisticDeltas.current[type] = 0;
+    if (optimisticDelta !== 0) {
+      onOptimisticBalanceChange?.(-optimisticDelta);
+    }
     activeSubmissions.current[type] = null;
     setSubmissions((current) => ({
       ...current,
@@ -315,21 +373,6 @@ export const ActionModal: React.FC<ActionModalProps> = ({
     setTxHash("");
     setTxSuccess(false);
     setTxError(null);
-  };
-
-  const handleResetAndClose = () => {
-    // Always reset state when closing, even if a submission was in progress,
-    // so reopening the modal starts fresh (#1099).
-    activeSubmissions.current[type] = null;
-    setSubmissions((current) => ({
-      ...current,
-      [type]: { phase: "idle", requestId: null },
-    }));
-    setAmount("");
-    setTxSuccess(false);
-    setTxHash("");
-    setTxError(null);
-    onClose();
   };
 
   const modal = (
@@ -341,11 +384,6 @@ export const ActionModal: React.FC<ActionModalProps> = ({
         aria-labelledby="transaction-modal-title"
         aria-describedby="transaction-modal-description"
         onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            handleResetAndClose();
-            return;
-          }
           if (event.key !== "Tab" || !dialogRef.current) return;
           const focusable = Array.from(
             dialogRef.current.querySelectorAll<HTMLElement>(

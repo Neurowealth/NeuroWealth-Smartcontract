@@ -22,7 +22,7 @@ initializeTracing();
 const app = express();
 const PORT = parseInt(process.env.PORT || '3001', 10);
 
-app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
 app.use(ipRateLimiter);
 app.use(userRateLimiter);
 app.use(healthRouter);
@@ -149,7 +149,15 @@ export async function gracefulShutdown(
   // 3. Stop accepting incoming HTTP connections and drain in-flight requests
   if (serverInstance) {
     await new Promise<void>((resolve) => {
+      const drainTimeoutMs = Math.max(1, Math.floor(options.timeoutMs * 0.9));
+      const drainTimer = setTimeout(() => {
+        logger.warn('HTTP server drain timed out; closing remaining connections');
+        serverInstance.closeAllConnections();
+        resolve();
+      }, drainTimeoutMs);
+
       serverInstance.close((err) => {
+        clearTimeout(drainTimer);
         if (err) {
           logger.warn({ error: err.message }, 'Error closing HTTP server');
         } else {

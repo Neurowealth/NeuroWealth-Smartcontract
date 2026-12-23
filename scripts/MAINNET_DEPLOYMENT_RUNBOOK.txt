@@ -129,7 +129,6 @@ POST-DEPLOYMENT VERIFICATION PHASE
       export VAULT_CONTRACT_ID="C..."
       export OWNER_ADDRESS="G..."
       export AGENT_ADDRESS="G..."
-      export AGENT_SECRET_KEY="S..."
       export USDC_TOKEN_ADDRESS="C..."
       export EXPECTED_TVL_CAP="..."
       export EXPECTED_USER_DEPOSIT_CAP="..."
@@ -138,7 +137,11 @@ POST-DEPLOYMENT VERIFICATION PHASE
       export BLEND_POOL_ADDRESS="C..."
 
     - Command: ./scripts/verify-mainnet-deployment.sh
-    - All 10 checks must PASS:
+    - Before running, confirm the script initializes without error:
+      bash scripts/verify-mainnet-deployment.sh --help
+      (Expected: usage text and exit 0. A "command not found" error here means
+      the script is broken and NO verification has been performed.)
+    - All required read-only checks must PASS:
       ✓ Key separation
       ✓ Contract owner
       ✓ Contract agent
@@ -148,15 +151,12 @@ POST-DEPLOYMENT VERIFICATION PHASE
       ✓ Deposit limits
       ✓ Blend pool
       ✓ DEX pool (optional)
-      ✓ Pause/unpause drill (optional)
+        - Confirm the output contains a check-by-check results section. The script
+            uses read-only simulations and does not perform pause or deposit actions.
 
-[ ] 2. Test Pause Drill (if enabled)
-    - Vault will be paused and unpaused on mainnet
-    - Verify:
-      * is_paused() returns true after pause
-      * is_paused() returns false after unpause
-      * All operations blocked during pause
-    - This is a critical safety test
+[ ] 2. Test Pause Drill (testnet only)
+        - Follow the testnet pause drill in docs/MAINNET_CHECKLIST.md.
+        - Do not run pause/unpause drills against the mainnet deployment.
 
 [ ] 3. Manual Verification (Explorer)
     - Open Stellar Expert: https://stellar.expert/explorer/public/contract/<VAULT_CONTRACT_ID>

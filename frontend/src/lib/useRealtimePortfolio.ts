@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { logger } from './logger';
+import { publicConfig } from './config';
 
 interface PortfolioEvent {
   type: 'deposit' | 'withdrawal' | 'rebalance' | 'yield';
@@ -51,7 +53,7 @@ function eventDedupeKey(event: PortfolioEvent): string {
 
 export function useRealtimePortfolio(options: UseRealtimePortfolioOptions = {}) {
   const {
-    wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:3001',
+    wsUrl = publicConfig.wsUrl,
     pollIntervalMs = DEFAULT_POLL_INTERVAL,
     contractId,
     accountAddress,
@@ -108,7 +110,7 @@ export function useRealtimePortfolio(options: UseRealtimePortfolioOptions = {}) 
         isStale: false,
       }));
     } catch (error) {
-      console.error('[Realtime] Authoritative refresh failed:', error);
+      logger.error('[Realtime] Authoritative refresh failed:', error);
     }
   }, [contractId, accountAddress]);
 
@@ -122,7 +124,7 @@ export function useRealtimePortfolio(options: UseRealtimePortfolioOptions = {}) 
   const startPolling = useCallback(() => {
     if (pollRef.current) return;
 
-    console.log('[Realtime] Falling back to polling');
+    logger.debug('[Realtime] Falling back to polling');
     setState(prev => ({
       ...prev,
       isConnected: true,
@@ -159,7 +161,7 @@ export function useRealtimePortfolio(options: UseRealtimePortfolioOptions = {}) 
           return;
         }
 
-        console.log('[Realtime] WebSocket connected');
+        logger.debug('[Realtime] WebSocket connected');
         const wasReconnect = reconnectAttempts.current > 0;
         reconnectAttempts.current = 0;
         stopPolling();
@@ -211,7 +213,7 @@ export function useRealtimePortfolio(options: UseRealtimePortfolioOptions = {}) 
             });
           }
         } catch (e) {
-          console.error('[Realtime] Failed to parse message:', e);
+          logger.error('[Realtime] Failed to parse message:', e);
         }
       };
 
@@ -222,7 +224,7 @@ export function useRealtimePortfolio(options: UseRealtimePortfolioOptions = {}) 
           return;
         }
 
-        console.log('[Realtime] WebSocket disconnected');
+        logger.debug('[Realtime] WebSocket disconnected');
         setState(prev => ({
           ...prev,
           isConnected: false,
@@ -232,7 +234,7 @@ export function useRealtimePortfolio(options: UseRealtimePortfolioOptions = {}) 
         }));
 
         if (reconnectAttempts.current >= maxReconnectAttempts) {
-          console.error('[Realtime] Max reconnect attempts reached, falling back to polling');
+          logger.error('[Realtime] Max reconnect attempts reached, falling back to polling');
           setState(prev => ({ ...prev, subscriptionStatus: 'failed' }));
           fetchAuthoritativeSnapshot();
           startPolling();
@@ -245,11 +247,11 @@ export function useRealtimePortfolio(options: UseRealtimePortfolioOptions = {}) 
       };
 
       ws.onerror = (error) => {
-        console.error('[Realtime] WebSocket error:', error);
+        logger.error('[Realtime] WebSocket error:', error);
         ws.close();
       };
     } catch (error) {
-      console.error('[Realtime] Failed to connect WebSocket:', error);
+      logger.error('[Realtime] Failed to connect WebSocket:', error);
       startPolling();
     }
   }, [wsUrl, contractId, accountAddress, addEvent, fetchAuthoritativeSnapshot, startPolling, stopPolling, maxReconnectAttempts]);

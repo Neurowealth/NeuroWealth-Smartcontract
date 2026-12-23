@@ -20,7 +20,6 @@ import {
   BridgeChain,
   BridgeTransferPatch,
   INITIAL_STAGE,
-  TransferStage,
 } from "./types";
 import { BridgeStore, InMemoryBridgeStore, isTerminalStatus } from "./bridge-store";
 import { redactTransfer, sanitizeErrorMessage } from "./redaction";
@@ -74,7 +73,7 @@ export interface ExternalTransferState {
 
 export class BridgeManager {
   private logger = pino();
-  private stellarServer: StellarSdk.SorobanRpc.Server;
+  private stellarServer: StellarSdk.rpc.Server;
   private ethersProvider: ethers.Provider;
   private bridgeTransfers: Map<string, StoredBridgeTransfer> = new Map();
 
@@ -82,7 +81,9 @@ export class BridgeManager {
     private config: BridgeConfig,
     private store: BridgeStore = new InMemoryBridgeStore(),
   ) {
-    this.stellarServer = new StellarSdk.SorobanRpc.Server(config.stellarRpcUrl);
+    this.stellarServer = new StellarSdk.rpc.Server(config.stellarRpcUrl, {
+      allowHttp: config.stellarRpcUrl.startsWith("http://"),
+    });
     this.ethersProvider = new ethers.JsonRpcProvider(config.ethereumRpcUrl);
 
     // #851 - Validate confirmation depth configuration
