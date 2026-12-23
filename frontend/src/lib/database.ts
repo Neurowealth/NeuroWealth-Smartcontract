@@ -1,4 +1,5 @@
-import { supabase } from "./supabase";
+import { getSupabase } from "./supabase";
+import { publicConfig } from "./config";
 import { server } from "./stellar";
 import { rpc, scValToNative } from "@stellar/stellar-sdk";
 import { getBrowserTestHarness } from "./browserTestHarness";
@@ -30,7 +31,9 @@ export async function getEarningsSummary(
   userAddress?: string,
 ): Promise<EarningsSummary> {
   if (getBrowserTestHarness()) return { today: 0, week: 0, month: 0 };
-  if (!userAddress || !supabaseUrl()) return { today: 0, week: 0, month: 0 };
+
+  const supabase = getSupabase();
+  if (!userAddress || !supabase) return { today: 0, week: 0, month: 0 };
 
   const { data: user } = await supabase
     .from("users")
@@ -86,7 +89,9 @@ export async function getPortfolioValueHistory(
   userAddress?: string,
 ): Promise<ChartDataPoint[]> {
   if (getBrowserTestHarness()) return [];
-  if (!userAddress || !supabaseUrl()) return [];
+
+  const supabase = getSupabase();
+  if (!userAddress || !supabase) return [];
 
   const { data: user } = await supabase
     .from("users")
@@ -149,7 +154,8 @@ export async function getRecentTransactions(
   if (!userAddress) return [];
   if (getBrowserTestHarness()) return [];
 
-  if (!supabaseUrl()) {
+  const supabase = getSupabase();
+  if (!supabase) {
     return getRecentTransactionsFromRpc(userAddress);
   }
 
@@ -214,10 +220,6 @@ export async function getRecentTransactions(
     .slice(0, 10);
 }
 
-function supabaseUrl(): boolean {
-  return !!process.env.NEXT_PUBLIC_SUPABASE_URL;
-}
-
 /**
  * Reads recent deposit/withdraw history straight from Soroban RPC contract
  * events when Supabase is not configured. Every field comes from chain data.
@@ -226,7 +228,7 @@ async function getRecentTransactionsFromRpc(
   userAddress: string,
 ): Promise<TransactionRecord[]> {
   try {
-    const contractId = process.env.NEXT_PUBLIC_VAULT_CONTRACT_ID;
+    const contractId = publicConfig.vaultContractId;
     if (!contractId) return [];
 
     const latestLedger = await server.getLatestLedger();

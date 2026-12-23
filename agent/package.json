@@ -8,6 +8,9 @@
     "directory": "agent"
   },
   "description": "NeuroWealth AI agent: yield monitoring, rebalancing decisions and vault automation",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
