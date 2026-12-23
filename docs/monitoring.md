@@ -816,3 +816,44 @@ HAVING COUNT(*) > 4 * (SELECT COUNT(*) / 30.0 FROM events
 
 Tune the multipliers per deployment; record any changes to the band or rate
 policy in the incident-response log so alert history stays interpretable.
+
+---
+
+## 13. Monitoring Stack Ports & Runtime Configuration
+
+The monitoring stack lives in `packages/monitoring` and is started with
+`docker compose up` (see `packages/monitoring/docker-compose.yml`). The
+defaults below are chosen so that no two services collide on the host.
+
+### Default Ports
+
+| Service    | Host Port | Container Port | Purpose                                                        |
+| ---------- | --------- | -------------- | -------------------------------------------------------------- |
+| Monitor    | `3001`    | `3001`         | HTTP server exposing `/health`, `/ready`, and `/metrics`       |
+| Grafana    | `3002`    | `3000`         | Dashboards UI (Grafana listens on 3000 inside the container)   |
+| Prometheus | `9090`    | `9090`         | Metrics scraping and PromQL evaluation                         |
+
+The monitor's HTTP server binds to `PORT` (default `3001`). Its endpoints are:
+
+- `GET /health` — liveness probe (used by the Dockerfile `HEALTHCHECK`)
+- `GET /ready` — readiness probe (checks downstream dependencies)
+- `GET /metrics` — Prometheus exposition format
+
+Grafana is published on host port `3002` and mapped to container port `3000`
+(`3002:3000`). Prometheus is published on `9090`.
+
+### Runtime Environment Variables
+
+| Variable               | Default  | Description                                                                 |
+| ---------------------- | -------- | --------------------------------------------------------------------------- |
+| `PORT`                 | `3001`   | Port the monitor HTTP server listens on. Must match the Dockerfile `HEALTHCHECK` target and the `docker-compose.yml` port mapping. |
+| `SHUTDOWN_TIMEOUT_MS`  | `10000`  | Graceful-shutdown timeout in milliseconds. On `SIGTERM`/`SIGINT` the server stops accepting connections and waits up to this long for in-flight requests to drain before exiting. |
+
+Both variables are read by `packages/monitoring/src/run.ts` and are documented
+in `packages/monitoring/.env.example`.
+
+> **Note:** If you change `PORT`, update all three places together — the
+> `PORT` env value, the `HEALTHCHECK` in `packages/monitoring/Dockerfile`, and
+> the port mapping in `packages/monitoring/docker-compose.yml`. A mismatch will
+> cause the container to be reported unhealthy even though the server is
+> running.
