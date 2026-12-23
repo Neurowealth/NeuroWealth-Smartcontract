@@ -59,7 +59,7 @@ Security: OpenZeppelin-equivalent patterns (Pausable, Access Control) and strict
 
 ### Backend / AI Agent
 
-Runtime: Node.js
+Runtime: Node.js (>=20.0.0)
 Stellar SDK: @stellar/stellar-sdk
 AI: OpenAI intent parsing in `agent/`. The WhatsApp bot uses a keyword/regex parser. Claude is not integrated
 Database: PostgreSQL / Supabase for user position tracking
@@ -247,7 +247,7 @@ See [`scripts/README-E2E.md`](scripts/README-E2E.md) for end-to-end devnet valid
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Development setup, CI requirements, PR process |
 | [`scripts/README.md`](scripts/README.md) | Index of CI, codegen, devnet, and mainnet scripts with safety notes |
 | [`scripts/README-E2E.md`](scripts/README-E2E.md) | End-to-end devnet test guide |
-| [`SECURITY.md`](SECURITY.md) | Trust model, threat analysis, pause-semantics matrix, and owner-compromise runbook |
+| [`SECURITY.md`](SECURITY.md) | Vulnerability reporting, trust model, threat analysis, pause-semantics matrix, and owner-compromise runbook |
 | [`docs/MAINNET_CHECKLIST.md`](docs/MAINNET_CHECKLIST.md) | Pre-mainnet deployment checklist |
 | [`docs/DEX_INTEGRATION.md`](docs/DEX_INTEGRATION.md) | DEX strategy behaviour, integration assumptions, and liquidity routing |
 | [`docs/BLEND_INTEGRATION_RESEARCH.md`](docs/BLEND_INTEGRATION_RESEARCH.md) | Blend protocol supply/withdraw design and cross-contract call patterns |

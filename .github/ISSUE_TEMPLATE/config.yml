@@ -10,5 +10,8 @@ contact_links:
     url: https://github.com/NeuroWealth/NeuroWealth-Smartcontract/blob/develop/ARCHITECTURE.md
     about: Understand the system architecture
   - name: Report a security vulnerability (private)
-    url: https://github.com/Neurowealth/NeuroWealth-Smartcontract/security/advisories/new
-    about: Use only GitHub Private Vulnerability Reporting. Never disclose vulnerability details in public issues or pull requests. See SECURITY.md.
+    url: https://github.com/Neurowealth/NeuroWealth-Smartcontract/blob/main/SECURITY.md#reporting-a-vulnerability
+    about: Read SECURITY.md first. Use GitHub Private Vulnerability Reporting only when the Report a vulnerability form is enabled. Never disclose vulnerability details in public issues.
+  - name: Private vulnerability reporting is unavailable
+    url: https://github.com/Neurowealth/NeuroWealth-Smartcontract/issues/new?template=pvr_unavailable.yml
+    about: Use this only when the Report a vulnerability button is missing. Include no vulnerability details.

@@ -25,7 +25,7 @@ jest.mock("pino", () => () => ({
   debug: jest.fn(),
 }));
 jest.mock("@stellar/stellar-sdk", () => ({
-  SorobanRpc: { Server: jest.fn() },
+  rpc: { Server: jest.fn() },
 }));
 
 const mockedAxios = axios as jest.Mocked<typeof axios>;

@@ -22,7 +22,9 @@ export class MetricsCollector {
 
   async collectMetrics(): Promise<HealthMetrics> {
     try {
-      const server = new StellarSdk.SorobanRpc.Server(this.config.rpcUrl);
+      const server = new StellarSdk.rpc.Server(this.config.rpcUrl, {
+        allowHttp: this.config.rpcUrl.startsWith("http://"),
+      });
       const ledger = await server.getLatestLedger();
 
       // Use a dummy public key for read-only queries

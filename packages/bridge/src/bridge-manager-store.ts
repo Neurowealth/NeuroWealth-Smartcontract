@@ -37,12 +37,14 @@ export function canTransition(from: BridgeStatus, to: BridgeStatus): boolean {
 
 export class BridgeManager {
   private logger = pino();
-  private stellarServer: StellarSdk.SorobanRpc.Server;
+  private stellarServer: StellarSdk.rpc.Server;
   private ethersProvider: ethers.Provider;
   private bridgeTransfers: Map<string, StoredBridgeTransfer> = new Map();
 
   constructor(private config: BridgeConfig) {
-    this.stellarServer = new StellarSdk.SorobanRpc.Server(config.stellarRpcUrl);
+    this.stellarServer = new StellarSdk.rpc.Server(config.stellarRpcUrl, {
+      allowHttp: config.stellarRpcUrl.startsWith("http://"),
+    });
     this.ethersProvider = new ethers.JsonRpcProvider(config.ethereumRpcUrl);
 
     // #851 - Validate confirmation depth configuration

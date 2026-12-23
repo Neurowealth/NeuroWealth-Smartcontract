@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { publicConfig } from './config';
 
 /**
  * Supabase is optional infrastructure.
@@ -13,6 +14,9 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
  * configured" — which makes a missing config indistinguishable from a broken
  * one. `getSupabase()` returns `null` in that case so callers can fall back
  * explicitly.
+ *
+ * Credentials come from `publicConfig`, the centralised typed accessor for
+ * `NEXT_PUBLIC_*` values, so env reads stay in one place.
  */
 
 interface CachedClient {
@@ -25,13 +29,10 @@ let cached: CachedClient | null = null;
 
 /**
  * `true` only when both the project URL and the anon key are present and
- * non-blank.
+ * non-blank (`publicConfig` trims, so whitespace-only counts as missing).
  */
 export function isSupabaseConfigured(): boolean {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  return Boolean(url?.trim() && anonKey?.trim());
+  return Boolean(publicConfig.supabaseUrl && publicConfig.supabaseAnonKey);
 }
 
 /**
@@ -43,10 +44,10 @@ export function isSupabaseConfigured(): boolean {
  * a render cycle do not open a new client each time.
  */
 export function getSupabase(): SupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const url = publicConfig.supabaseUrl;
+  const anonKey = publicConfig.supabaseAnonKey;
 
-  if (!url?.trim() || !anonKey?.trim()) {
+  if (!url || !anonKey) {
     return null;
   }
 

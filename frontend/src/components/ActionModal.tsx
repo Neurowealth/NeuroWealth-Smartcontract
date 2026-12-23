@@ -19,6 +19,7 @@ import {
 } from "@/lib/freighter";
 import { getExplorerNetworkSegment } from "@/lib/stellar";
 import { getBrowserTestHarness } from "@/lib/browserTestHarness";
+import { getRequiredPublicConfig } from "@/lib/config";
 import { reportErrorToObservability } from "@/lib/observability";
 import { logger } from "@/lib/logger";
 import { useTranslations } from "next-intl";
@@ -31,15 +32,11 @@ import {
   BASE_FEE,
 } from "@stellar/stellar-sdk";
 
-const RPC_URL =
-  process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ||
-  "https://soroban-testnet.stellar.org";
-const NETWORK_PASSPHRASE =
-  process.env.NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE ||
-  "Test SDF Network ; September 2015";
-const VAULT_CONTRACT_ID =
-  process.env.NEXT_PUBLIC_VAULT_CONTRACT_ID ||
-  "CDLZFC3SYJYD7M6LJEFAPCHRLHAFKP6WYTHRF3EGO5CYD3EP4GZGM37T";
+const {
+  sorobanRpcUrl: RPC_URL,
+  networkPassphrase: NETWORK_PASSPHRASE,
+  vaultContractId: VAULT_CONTRACT_ID,
+} = getRequiredPublicConfig();
 
 type TxErrorKind =
   | Exclude<WalletErrorKind, "user_rejected">
@@ -182,6 +179,15 @@ export const ActionModal: React.FC<ActionModalProps> = ({
     if (!userPublicKey || numAmount <= 0 || activeSubmissions.current[type])
       return;
 
+    // Guard: refuse to submit without a known contract ID (#1098)
+    if (!VAULT_CONTRACT_ID) {
+      setTxError({
+        kind: "submission_failed",
+        message: t("submissionFailed"),
+      });
+      return;
+    }
+
     const actionType = type;
     const requestId = crypto.randomUUID();
     activeSubmissions.current[actionType] = requestId;
@@ -192,7 +198,6 @@ export const ActionModal: React.FC<ActionModalProps> = ({
 
     setTxSuccess(false);
     setTxError(null);
-    let canRetry = false;
     let submissionStarted = false;
     // A completion only counts while this request is still the active one.
     // Dismissing a pending transaction clears the active request, so a late
@@ -200,6 +205,17 @@ export const ActionModal: React.FC<ActionModalProps> = ({
     // re-rendering success or firing downstream updates.
     const isCurrentRequest = () =>
       activeSubmissions.current[actionType] === requestId;
+
+    // Helper: clear the submission lock for this request.
+    const clearLock = () => {
+      if (activeSubmissions.current[actionType] === requestId) {
+        activeSubmissions.current[actionType] = null;
+        setSubmissions((current) => ({
+          ...current,
+          [actionType]: { phase: "idle", requestId: null },
+        }));
+      }
+    };
 
     try {
       const amountInBaseUnits = BigInt(Math.round(numAmount * 1e7));
@@ -244,7 +260,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
         if (err instanceof WalletSigningError && err.kind === "user_rejected") {
           // A cancelled signature is a normal, recoverable state: reset quietly
           // and never fabricate a failure transaction hash for it.
-          canRetry = true;
+          clearLock();
           return;
         }
         const kind =
@@ -258,7 +274,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
           unknown: t("transactionFailed"),
         };
         setTxError({ kind, message: errorMessages[kind] });
-        canRetry = true;
+        clearLock();
         return;
       }
 
@@ -281,7 +297,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
           kind: "submission_failed",
           message: t("submissionFailed"),
         });
-        canRetry = true;
+        clearLock();
         return;
       }
 
@@ -307,7 +323,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
       if (confirmation.status === "SUCCESS") {
         optimisticDeltas.current[actionType] = 0;
         setTxSuccess(true);
-        canRetry = true;
+        clearLock();
         onTransactionConfirmed?.();
       } else if (confirmation.status === "FAILED") {
         optimisticDeltas.current[actionType] = 0;
@@ -316,7 +332,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
           kind: "submission_failed",
           message: t("submissionFailed"),
         });
-        canRetry = true;
+        clearLock();
       }
     } catch (err) {
       if (!isCurrentRequest()) return;
@@ -331,6 +347,9 @@ export const ActionModal: React.FC<ActionModalProps> = ({
           [actionType]: { phase: "idle", requestId: null },
         }));
       }
+      setTxError({ kind: "unknown", message: t("transactionFailed") });
+      // Always clear the lock so the button is never permanently disabled (#1099).
+      clearLock();
     }
   };
 
@@ -535,6 +554,16 @@ export const ActionModal: React.FC<ActionModalProps> = ({
                 </div>
               </div>
 
+              {!VAULT_CONTRACT_ID && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs rounded-xl p-3 mb-4"
+                >
+                  <ShieldAlert size={16} className="shrink-0 mt-0.5" />
+                  <p>{t("vaultNotConfigured")}</p>
+                </div>
+              )}
+
               {txError && (
                 <div
                   role="alert"
@@ -596,7 +625,7 @@ export const ActionModal: React.FC<ActionModalProps> = ({
 
               <button
                 type="submit"
-                disabled={loading || numAmount <= 0}
+                disabled={loading || numAmount <= 0 || !VAULT_CONTRACT_ID}
                 data-client-request-id={submission.requestId ?? undefined}
                 className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-bold py-3.5 rounded-xl transition-all shadow-glow-emerald disabled:opacity-50 disabled:cursor-not-allowed"
               >

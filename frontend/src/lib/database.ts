@@ -1,4 +1,5 @@
 import { getSupabase } from "./supabase";
+import { publicConfig } from "./config";
 import { server } from "./stellar";
 import { rpc, scValToNative } from "@stellar/stellar-sdk";
 import { getBrowserTestHarness } from "./browserTestHarness";
@@ -227,7 +228,7 @@ async function getRecentTransactionsFromRpc(
   userAddress: string,
 ): Promise<TransactionRecord[]> {
   try {
-    const contractId = process.env.NEXT_PUBLIC_VAULT_CONTRACT_ID;
+    const contractId = publicConfig.vaultContractId;
     if (!contractId) return [];
 
     const latestLedger = await server.getLatestLedger();

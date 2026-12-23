@@ -9,6 +9,9 @@
     "directory": "whatsapp"
   },
   "description": "WhatsApp Bot Handler with OTP verification for NeuroWealth",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
@@ -17,7 +20,7 @@
     "dev": "ts-node src/index.ts",
     "lint": "eslint src --ext .ts",
     "lint:fix": "eslint src --ext .ts --fix",
-    "test": "tsc && node --test \"dist/**/*.test.js\""
+    "test": "npm run build && node --test"
   },
   "dependencies": {
     "@neurowealth/vault-client": "file:../packages/vault-client",
