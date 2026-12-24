@@ -7,6 +7,7 @@ import { handleWhatsAppWebhook } from "./webhook";
 import { handleDeliveryStatusCallback } from "./statusWebhook";
 import { verifyTwilioSignature } from "./twilioSignature";
 import { purgeExpiredState } from "./stateManager";
+import { closePool } from "./db";
 import { createLogger } from "./logger";
 
 const logger = createLogger("server");
@@ -56,10 +57,18 @@ app.post(
   },
 );
 
+// How long to wait for in-flight requests to finish before force-closing
+// remaining sockets during shutdown.
+const SHUTDOWN_TIMEOUT_MS = 10 * 1000;
+
+let server: ReturnType<typeof app.listen> | undefined;
+let purgeTimer: NodeJS.Timeout | undefined;
+let shuttingDown = false;
+
 // Sessions and OTPs live in Postgres now, so idle rows are swept instead of
 // being capped in memory. Safe to run on every replica.
 export function start(): void {
-  const purgeTimer = setInterval(
+  purgeTimer = setInterval(
     () => {
       purgeExpiredState().catch((error: unknown) => {
         logger.error(
@@ -72,7 +81,7 @@ export function start(): void {
   );
   purgeTimer.unref();
 
-  app.listen(PORT, () => {
+  server = app.listen(PORT, () => {
     logger.info(
       { port: PORT, webhookPath: "/api/whatsapp/webhook" },
       "NeuroWealth WhatsApp Bot Handler listening",
@@ -80,8 +89,81 @@ export function start(): void {
   });
 }
 
+// Idempotent graceful shutdown: stops accepting new connections, waits for
+// in-flight requests (bounded by SHUTDOWN_TIMEOUT_MS), then closes the DB pool.
+export async function shutdown(signal?: string): Promise<void> {
+  if (shuttingDown) {
+    return;
+  }
+  shuttingDown = true;
+
+  logger.info({ signal }, "Shutting down WhatsApp Bot Handler");
+
+  if (purgeTimer !== undefined) {
+    clearInterval(purgeTimer);
+    purgeTimer = undefined;
+  }
+
+  try {
+    if (server !== undefined) {
+      const currentServer = server;
+      server = undefined;
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          logger.warn(
+            { timeoutMs: SHUTDOWN_TIMEOUT_MS },
+            "Shutdown timed out; force-closing remaining connections",
+          );
+          // Force-close any sockets still open so the process can exit.
+          if (typeof currentServer.closeAllConnections === "function") {
+            currentServer.closeAllConnections();
+          }
+          resolve();
+        }, SHUTDOWN_TIMEOUT_MS);
+        timer.unref();
+
+        currentServer.close((err) => {
+          clearTimeout(timer);
+          if (err) {
+            reject(err);
+          } else {
+            resolve();
+          }
+        });
+      });
+    }
+
+    await closePool();
+  } catch (error) {
+    logger.error(
+      { err: error instanceof Error ? error.message : String(error) },
+      "Error during graceful shutdown",
+    );
+    throw error;
+  }
+
+  logger.info("WhatsApp Bot Handler shut down cleanly");
+}
+
+function registerShutdownHandlers(): void {
+  const handleSignal = (signal: NodeJS.Signals) => {
+    shutdown(signal)
+      .then(() => {
+        process.exit(0);
+      })
+      .catch(() => {
+        process.exit(1);
+      });
+  };
+
+  process.once("SIGTERM", () => handleSignal("SIGTERM"));
+  process.once("SIGINT", () => handleSignal("SIGINT"));
+}
+
 export { app };
 
 if (require.main === module) {
   start();
+  registerShutdownHandlers();
 }
