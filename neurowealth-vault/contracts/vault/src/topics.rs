@@ -212,3 +212,20 @@ pub const TOPIC_WITHDRAWAL_CANCELLED: Symbol = symbol_short!("wq_cancel");
 pub const TOPIC_WITHDRAWAL_FULFILLED: Symbol = symbol_short!("wq_done");
 /// Topic for `QueueConfigUpdatedEvent`, published by `set_queue_config`.
 pub const TOPIC_QUEUE_CONFIG_UPDATED: Symbol = symbol_short!("wq_cfg");
+
+// ============================================================================
+// Native multi-sig governance (#464)
+// ============================================================================
+
+/// Topic for `MultisigConfiguredEvent`, published by `configure_multisig`.
+pub const TOPIC_MULTISIG_CONFIGURED: Symbol = symbol_short!("ms_cfg");
+/// Topic for `MultisigDisabledEvent`, published by `disable_multisig`.
+pub const TOPIC_MULTISIG_DISABLED: Symbol = symbol_short!("ms_off");
+/// Topic for `MultisigProposalCreatedEvent`, published by `create_multisig_proposal`.
+pub const TOPIC_MULTISIG_PROPOSAL_CREATED: Symbol = symbol_short!("ms_prop");
+/// Topic for `MultisigApprovalRecordedEvent`, published by `approve_multisig_proposal`.
+pub const TOPIC_MULTISIG_APPROVAL_RECORDED: Symbol = symbol_short!("ms_appr");
+/// Topic for `MultisigApprovalRevokedEvent`, published by `revoke_multisig_approval`.
+pub const TOPIC_MULTISIG_APPROVAL_REVOKED: Symbol = symbol_short!("ms_rev");
+/// Topic for `MultisigOperationExecutedEvent`, published by multisig-gated operations.
+pub const TOPIC_MULTISIG_OPERATION_EXECUTED: Symbol = symbol_short!("ms_exec");
