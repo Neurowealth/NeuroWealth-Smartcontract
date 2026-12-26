@@ -101,4 +101,53 @@ describe('portfolio display components', () => {
 
     expect(screen.getByText(/no transaction history found/i)).toBeInTheDocument();
   });
+
+  it('exports RFC 4180-compatible CSV rows and revokes the object URL', async () => {
+    let exportedBlob: Blob | undefined;
+    const createObjectURL = vi.fn((blob: Blob) => {
+      exportedBlob = blob;
+      return 'blob:transaction-export';
+    });
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+
+    render(
+      <TransactionHistory
+        transactions={[
+          {
+            id: 'tx-1',
+            type: 'deposit',
+            amount: 12.5,
+            asset: 'USDC, test',
+            txHash: 'hash"with"quotes',
+            timestamp: '11/24/2026, 08:30 AM',
+            status: 'confirmed',
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
+
+    expect(click).toHaveBeenCalledOnce();
+    expect(createObjectURL).toHaveBeenCalledOnce();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:transaction-export');
+    expect(exportedBlob).toBeDefined();
+    const csvContent = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(exportedBlob!);
+    });
+    expect(csvContent).toBe(
+      'Type,Amount,Asset,Tx Hash,Timestamp,Status\r\n' +
+        'deposit,12.5,"USDC, test","hash""with""quotes","11/24/2026, 08:30 AM",confirmed',
+    );
+
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  });
 });
