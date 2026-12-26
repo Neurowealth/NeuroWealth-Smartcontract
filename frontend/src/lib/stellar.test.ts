@@ -20,6 +20,37 @@ describe('stellar module env validation', () => {
       /NEXT_PUBLIC_SOROBAN_RPC_URL, NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE, NEXT_PUBLIC_VAULT_CONTRACT_ID/,
     );
   });
+
+  it('rejects HTTP RPC URLs outside E2E mode with an explicit error', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SOROBAN_RPC_URL', 'http://localhost:8787/rpc');
+    vi.stubEnv('NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE', 'Test SDF Network ; September 2015');
+    vi.stubEnv('NEXT_PUBLIC_VAULT_CONTRACT_ID', 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+    vi.stubEnv('NEXT_PUBLIC_E2E_TESTS', 'false');
+
+    await expect(importStellar()).rejects.toThrow(
+      'HTTP is only allowed when NEXT_PUBLIC_E2E_TESTS=true',
+    );
+  });
+
+  it('rejects RPC URLs with unsupported schemes', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SOROBAN_RPC_URL', 'ftp://localhost:8787/rpc');
+    vi.stubEnv('NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE', 'Test SDF Network ; September 2015');
+    vi.stubEnv('NEXT_PUBLIC_VAULT_CONTRACT_ID', 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+    vi.stubEnv('NEXT_PUBLIC_E2E_TESTS', 'false');
+
+    await expect(importStellar()).rejects.toThrow(
+      'Invalid Soroban RPC URL scheme: ftp:',
+    );
+  });
+
+  it('allows HTTP RPC URLs in E2E mode', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SOROBAN_RPC_URL', 'http://localhost:8787/rpc');
+    vi.stubEnv('NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE', 'Test SDF Network ; September 2015');
+    vi.stubEnv('NEXT_PUBLIC_VAULT_CONTRACT_ID', 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+    vi.stubEnv('NEXT_PUBLIC_E2E_TESTS', 'true');
+
+    await expect(importStellar()).resolves.toBeDefined();
+  });
 });
 
 describe('stellar lib fetchVaultState (#753)', () => {
