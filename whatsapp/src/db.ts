@@ -24,3 +24,19 @@ function getPool(): Pool {
 }
 
 export const query = (text: string, params?: unknown[]): Promise<QueryResult> => getPool().query(text, params);
+
+// Closes the lazily-created pool (if any) and resets the module-level reference
+// so it is safe to call when no pool was ever created or when called repeatedly.
+// Errors are logged and swallowed so shutdown never throws.
+export const closePool = async (): Promise<void> => {
+  const current = pool;
+  pool = undefined;
+  if (!current) {
+    return;
+  }
+  try {
+    await current.end();
+  } catch (err) {
+    logger.error({ err }, 'error closing pg pool');
+  }
+};
