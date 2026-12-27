@@ -102,7 +102,12 @@ CREATE INDEX idx_bridge_audit_transfer ON bridge_audit_log(transfer_id);
 CREATE INDEX idx_bridge_audit_event_type ON bridge_audit_log(event_type);
 
 -- Bridge statistics view
-CREATE VIEW bridge_statistics AS
+-- Run this view with the caller's privileges so bridge_transfers RLS policies
+-- are enforced for every statistics query. Without security_invoker, a view
+-- owner can bypass the underlying table's row-level security.
+CREATE VIEW bridge_statistics
+WITH (security_invoker = true)
+AS
 SELECT
   COUNT(*) as total_transfers,
   COUNT(CASE WHEN status = 'confirmed' THEN 1 END) as confirmed_transfers,
@@ -118,6 +123,10 @@ SELECT
       ELSE NULL END) as average_confirmation_time_seconds
 FROM bridge_transfers
 WHERE created_at > NOW() - INTERVAL '30 days';
+
+-- Keep the aggregate out of the Supabase API's default public roles. Grant
+-- access explicitly to trusted application roles when statistics are needed.
+REVOKE ALL ON TABLE bridge_statistics FROM anon, authenticated;
 
 -- Enable RLS (Row Level Security)
 ALTER TABLE bridge_transfers ENABLE ROW LEVEL SECURITY;
