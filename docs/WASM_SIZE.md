@@ -1,10 +1,18 @@
 # WASM Size Management
 
-## CI Limit
+## CI Limit vs. Soroban Network Limit
 
-The CI pipeline fails if the optimised contract WASM exceeds **1.5 MB** (configurable via `WASM_SIZE_LIMIT_BYTES` in `.github/workflows/ci.yml`).
+The CI pipeline (`ci.yml`) currently fails if the compiled contract WASM exceeds **1.5 MB** (`WASM_SIZE_LIMIT_BYTES`).
 
-Stellar's Soroban network enforces a `maxContractSizeBytes` network parameter that caps how large a contract WASM can be when uploaded via `stellar contract upload`. The CI gate sits well below that limit to catch unintentional bloat early and leave room for future feature additions.
+> **Important (Issue #1210):** Stellar's Soroban network enforces a much stricter on-chain `ConfigSettingId::ContractMaxSizeBytes` limit of **131,072 bytes (128 KiB)** (with `txMaxSizeBytes = 132,096` bytes on Testnet/Mainnet). Any WASM larger than `131,072` bytes is rejected during `stellar contract upload` / `stellar contract deploy` with `TxSorobanInvalid`.
+
+Use `scripts/check-wasm-deployable.py` to check a compiled WASM against the live network limit and inspect its section breakdown (`code`, `data`, `contractspecv0`, and embedded docstrings):
+
+```bash
+python3 scripts/check-wasm-deployable.py \
+  neurowealth-vault/target/wasm32-unknown-unknown/release/neurowealth_vault.wasm \
+  --rpc-url https://soroban-testnet.stellar.org
+```
 
 ## Trend Tracking
 

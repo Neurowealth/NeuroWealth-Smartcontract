@@ -140,7 +140,7 @@ if [[ ! -f "$WASM_PATH" ]]; then
       --target wasm32-unknown-unknown \
       --release)
   if command -v wasm-opt &>/dev/null && [[ -f "$WASM_PATH" ]]; then
-    wasm-opt --strip-target-features "$WASM_PATH" -o "$WASM_PATH"
+    wasm-opt -Oz --strip-target-features "$WASM_PATH" -o "$WASM_PATH"
   fi
 fi
 
@@ -174,6 +174,21 @@ else
     log "ERROR: Storage layout check failed."
     exit 1
   }
+fi
+
+# Validate WASM size against the live Soroban network ContractMaxSizeBytes limit
+# (131,072 bytes on Testnet/Mainnet) BEFORE funding identities or attempting
+# deployment, so oversized binaries fail with an actionable breakdown instead of
+# an opaque `TxSorobanInvalid` rejection. See issue #1210.
+log "Checking WASM size against Soroban network ContractMaxSizeBytes..."
+if ! python3 "$SCRIPT_DIR/check-wasm-deployable.py" "$WASM_PATH" \
+    --rpc-url "$SOROBAN_RPC_URL" \
+    --output "$ARTIFACTS_DIR/wasm_size_check.txt"; then
+  WASM_BYTES=$(wc -c < "$WASM_PATH" | tr -d '[:space:]')
+  record_fail "wasm_size_limit" "WASM ($WASM_BYTES bytes) exceeds Soroban ContractMaxSizeBytes (see scripts/e2e-artifacts/wasm_size_check.txt)"
+  save_artifact "wasm_size_failure.txt" "WASM ($WASM_BYTES bytes) exceeds Soroban ContractMaxSizeBytes; deployment would fail with TxSorobanInvalid."
+  log "ERROR: WASM exceeds Soroban ContractMaxSizeBytes — aborting before deploy (would fail with TxSorobanInvalid)."
+  exit 1
 fi
 
 # Record an infrastructure (non-contract) failure so CI can tell it apart from a
@@ -279,6 +294,9 @@ DEPLOY_OUTPUT=$(run_soroban "Deploy vault contract" \
   --salt "$DEPLOY_SALT" \
   --source e2e-deployer \
   --network testnet) || {
+  if echo "$DEPLOY_OUTPUT" | grep -q "TxSorobanInvalid"; then
+    log "HINT: TxSorobanInvalid during deploy typically indicates WASM size > ContractMaxSizeBytes (131,072 bytes) or unsupported WASM target features."
+  fi
   record_fail "contract_deploy" "Failed to deploy contract: $DEPLOY_OUTPUT"
   exit 1
 }
