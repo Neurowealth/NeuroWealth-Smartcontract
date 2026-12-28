@@ -1,0 +1,27 @@
+name: Dependency Review
+
+on:
+  pull_request:
+    branches: ["main", "develop"]
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "agent/**"
+      - "frontend/**"
+      - "whatsapp/**"
+      - "packages/**"
+      - ".github/workflows/dependency-review.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    name: Review JavaScript dependency changes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check dependency changes
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: always

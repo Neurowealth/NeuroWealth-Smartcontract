@@ -10,3 +10,61 @@ updates:
     open-pull-requests-limit: 10
     commit-message:
       prefix: deps(actions)
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '08:00'
+      timezone: UTC
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: deps(root)
+  - package-ecosystem: npm
+    directory: /agent
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps(agent)
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps(frontend)
+  - package-ecosystem: npm
+    directory: /whatsapp
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps(whatsapp)
+  - package-ecosystem: npm
+    directory: /packages/admin-panel
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps(admin-panel)
+  - package-ecosystem: npm
+    directory: /packages/bridge
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps(bridge)
+  - package-ecosystem: npm
+    directory: /packages/monitoring
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps(monitoring)
+  - package-ecosystem: npm
+    directory: /packages/vault-client
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps(vault-client)
+  - package-ecosystem: npm
+    directory: /packages/vault-ui
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps(vault-ui)
