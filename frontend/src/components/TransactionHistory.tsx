@@ -86,6 +86,12 @@ function calculateEarnings(
     .reduce((sum, tx) => sum + tx.amount, 0);
 }
 
+function escapeCsvField(value: string): string {
+  return /[",\r\n]/.test(value)
+    ? `"${value.replace(/"/g, '""')}"`
+    : value;
+}
+
 function exportToCSV(transactions: TransactionRecord[]): void {
   const headers = ["Type", "Amount", "Asset", "Tx Hash", "Timestamp", "Status"];
   const rows = transactions.map((tx) => [
@@ -97,12 +103,16 @@ function exportToCSV(transactions: TransactionRecord[]): void {
     tx.status,
   ]);
 
-  const csvContent = [headers, ...rows].map((row) => row.join(",")).join("\n");
+  const csvContent = [headers, ...rows]
+    .map((row) => row.map(escapeCsvField).join(","))
+    .join("\r\n");
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
+  const objectUrl = URL.createObjectURL(blob);
+  link.href = objectUrl;
   link.download = `neurowealth-transactions-${new Date().toISOString().split("T")[0]}.csv`;
   link.click();
+  URL.revokeObjectURL(objectUrl);
 }
 
 export const TransactionHistory: React.FC<TransactionHistoryProps> = ({
