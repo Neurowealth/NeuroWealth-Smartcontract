@@ -28,6 +28,24 @@ export type VaultStateResult =
 
 const { sorobanRpcUrl: RPC_URL, networkPassphrase: NETWORK_PASSPHRASE, vaultContractId: VAULT_CONTRACT_ID } = getRequiredPublicConfig();
 
+function validateRpcUrl(url: string, allowHttp: boolean): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Invalid Soroban RPC URL: ${url}. Use an http:// or https:// URL.`);
+  }
+
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`Invalid Soroban RPC URL scheme: ${parsed.protocol}. Use https://${allowHttp ? " or http:// in E2E mode" : ""}.`);
+  }
+  if (parsed.protocol === "http:" && !allowHttp) {
+    throw new Error("Invalid Soroban RPC URL: HTTP is only allowed when NEXT_PUBLIC_E2E_TESTS=true.");
+  }
+}
+
+validateRpcUrl(RPC_URL, publicConfig.e2eTests);
+
 export const server = new rpc.Server(RPC_URL, {
   allowHttp: publicConfig.e2eTests,
 });
