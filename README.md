@@ -207,7 +207,7 @@ STELLAR_VERSION=$(cat .stellar-version | tr -d '[:space:]')
 cargo install --locked stellar-cli --version "$STELLAR_VERSION" --features opt
 ```
 
-### Environment Variables
+### Support matrix\n\nUse the versions below when setting up a local development environment. CI is the source of truth for the Node.js and Rust versions; the Stellar CLI version is pinned in .stellar-version.\n\n| Tool | Version | Source |\n| --- | --- | --- |\n| Node.js | 20.x | .nvmrc, package engines, and CI |\n| Rust | 1.85.0 | CI contract jobs |\n| Stellar CLI | 21.2.0 | .stellar-version |\n\nIf you change one of these versions, update the corresponding pin and CI workflow together.\n\n### Environment Variables
 
 Copy the template and add your secret key:
 ```bash
